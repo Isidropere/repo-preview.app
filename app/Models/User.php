@@ -62,6 +62,7 @@ class User extends Authenticatable implements MustVerifyEmail
         'foto_perfil_estado',
         'foto_perfil_motivo_rechazo',
         'google_id',
+        'apple_id',
         'facebook_id',
         'instagram_id',
         'email_verified_at',

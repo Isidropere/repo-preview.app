@@ -48,6 +48,7 @@ Route::prefix('auth')->group(function () {
     Route::post('/login',    [AuthApiController::class, 'login']);
     Route::post('/register', [AuthApiController::class, 'register']);
     Route::post('/google',   [AuthApiController::class, 'loginGoogle']);
+    Route::post('/apple',    [AuthApiController::class, 'loginApple']);
     Route::post('/password/email', [\App\Http\Controllers\Auth\PasswordResetController::class, 'email']);
 
     Route::middleware('auth:sanctum')->group(function () {
@@ -176,9 +177,19 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/transporte/solicitar', [\App\Http\Controllers\API\TransporteApiController::class, 'solicitar']);
 
     // Talentos
-    Route::get('/talentos/config', function () {
+    Route::get('/talentos/config', function (Illuminate\Http\Request $request) {
+        $tasas = \App\Services\CheckoutService::obtenerTasasImpuestos();
+        $user = $request->user();
+
         return response()->json([
             'monto_registro' => (float) \App\Models\ConfigTarifaCategoria29::vigente()->monto_registro,
+            'itbis_pct'      => (float) ($tasas['itbis'] ?? 18.00),
+            'datos_fiscales' => $user ? \App\Models\PagoCompra::ultimosDatosFiscalesUsuario($user->id) : [
+                'tipo_comprobante' => 'E32',
+                'rnc_cliente'      => '',
+                'razon_social'     => '',
+                'tiene_historial'  => false,
+            ],
         ]);
     });
     Route::post('/talentos', [ItemApiController::class, 'storeTalento']);
@@ -252,24 +263,39 @@ Route::middleware('auth:sanctum')->group(function () {
                 ];
             }
 
+            $impuestosTal = (float) ($talento->impuestos ?? 0);
+            $subtotalTal = (float) ($talento->subtotal ?? 0) > 0
+                ? (float) $talento->subtotal
+                : round(max(0, (float) $talento->monto_pagado - $impuestosTal), 2);
+
             return [
-                'id_pago_compra'      => 'TAL-' . $talento->id_item . '-' . $talento->id,
-                'estatus'             => 'aprobado',
-                'total'               => (float) $talento->monto_pagado,
-                'impuestos'           => 0.00,
-                'costo_envio'         => 0.00,
-                'fecha'               => $talento->created_at ? $talento->created_at->toDateTimeString() : null,
+                'id_pago_compra'         => 'TAL-' . $talento->id_item . '-' . $talento->id,
+                'estatus'                => 'aprobado',
+                'total'                  => (float) $talento->monto_pagado,
+                'subtotal'               => $subtotalTal,
+                'impuestos'              => $impuestosTal,
+                'itbis_pct'              => (float) ($talento->itbis_pct ?? 18.00),
+                'etiqueta_impuesto'      => $talento->etiqueta_impuesto,
+                'costo_envio'            => 0.00,
+                'tipo_comprobante'       => $talento->tipo_comprobante ?? 'E32',
+                'tipo_comprobante_label' => $talento->tipo_comprobante_label,
+                'rnc_cliente'            => $talento->rnc_cliente,
+                'razon_social'           => $talento->razon_social,
+                'ncf'                    => $talento->ncf,
+                'fecha'                  => $talento->created_at ? $talento->created_at->toDateTimeString() : null,
                 'is_talent_registration' => true,
-                'pago_items'          => [
+                'pago_items'             => [
                     [
-                        'nombre_item' => 'Registro de Talento-Servicio: ' . ($talento->item?->item ?? 'Talento'),
-                        'cantidad'    => 1,
+                        'nombre_item'     => 'Publicación de Talento-Servicio: ' . ($talento->item?->item ?? 'Talento'),
+                        'cantidad'        => 1,
+                        'precio_unitario' => $subtotalTal,
+                        'subtotal'        => $subtotalTal,
                     ]
                 ],
-                'tarjeta'             => $tarjeta,
-                'autorizacion_pago'   => $authCode,
-                'transaction_id'      => $talento->transaction_id,
-                'trazabilidad'        => [],
+                'tarjeta'                => $tarjeta,
+                'autorizacion_pago'      => $authCode,
+                'transaction_id'         => $talento->transaction_id,
+                'trazabilidad'           => [],
             ];
         });
 
@@ -308,25 +334,34 @@ Route::middleware('auth:sanctum')->group(function () {
                 ];
             }
 
+            $impuestosEnvio = (float) ($envio->impuestos ?? 0);
+            $baseEnvio = round((float) $envio->monto - $impuestosEnvio, 2);
+            $tasas = \App\Services\CheckoutService::obtenerTasasImpuestos();
+            $fmtPct = static fn(float $p): string => rtrim(rtrim(number_format($p, 2, '.', ''), '0'), '.');
+
             return [
-                'id_pago_compra'      => 'ENV-' . $envio->id,
-                'estatus'             => 'aprobado',
-                'total'               => (float) $envio->monto,
-                'fecha'               => $envio->created_at ? $envio->created_at->toDateTimeString() : null,
-                'is_delivery_payment' => true,
+                'id_pago_compra'          => 'ENV-' . $envio->id,
+                'estatus'                 => 'aprobado',
+                'total'                   => (float) $envio->monto,
+                'fecha'                   => $envio->created_at ? $envio->created_at->toDateTimeString() : null,
+                'is_delivery_payment'     => true,
                 'delivery_negociacion_id' => $envio->id_negociacion,
-                'pago_items'          => [
+                'pago_items'              => [
                     [
                         'nombre_item' => 'Costo de Envío Intercambio #' . $envio->id_negociacion . ': ' . ($envio->negociacion?->item?->item ?? 'Artículo'),
                         'cantidad'    => 1,
+                        'precio_unitario' => $baseEnvio,
+                        'descuento'   => 0.00,
+                        'subtotal'    => $baseEnvio,
                     ]
                 ],
-                'tarjeta'             => $tarjeta,
-                'autorizacion_pago'   => $authCode,
-                'transaction_id'      => $envio->transaction_id,
-                'trazabilidad'        => [],
-                'impuestos'           => 0.00,
-                'costo_envio'         => (float) $envio->monto,
+                'tarjeta'                 => $tarjeta,
+                'autorizacion_pago'       => $authCode,
+                'transaction_id'          => $envio->transaction_id,
+                'trazabilidad'            => [],
+                'impuestos'               => $impuestosEnvio,
+                'costo_envio'             => $baseEnvio,
+                'etiqueta_impuesto'       => 'ITBIS (' . $fmtPct((float) ($tasas['itbis'] ?? 18.00)) . '%)',
             ];
         });
 
@@ -334,6 +369,7 @@ Route::middleware('auth:sanctum')->group(function () {
         $comprasArr = $compras->map(function ($compra) {
             $arr = $compra->toArray();
             $arr['fecha'] = $compra->fecha ? $compra->fecha->toDateTimeString() : null;
+            $arr['etiqueta_impuesto'] = $compra->etiqueta_impuesto;
             if ($compra->id_tarjeta === 'REDIRECT_AZUL' || $compra->id_tarjeta === 'REDIRECT_AZUL_MOVIL') {
                 $azulResponse = $compra->azul_response;
                 $cardNumber = $azulResponse['CardNumber'] ?? null;
@@ -377,6 +413,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/historial/compra/{id}/invoice', [\App\Http\Controllers\HistorialController::class, 'descargarFactura']);
 
     // Checkout y pagos
+    Route::get('/pago/datos-fiscales', [PagoApiController::class, 'datosFiscales']);
     Route::post('/pago/checkout', [PagoApiController::class, 'checkout']);
 
     // Solicitudes de servicio (aprobación previa al pago de talentos)

@@ -166,7 +166,7 @@
                     ${{ number_format($item->item->valor * $item->cantidad, 2) }}
                 </p>
                 <p class="text-red-500 text-xs sm:text-sm">
-                    Ahorras: ${{ number_format($item->descuento, 2) }}
+                    Ahorras: ${{ number_format(\App\Services\CheckoutService::calcularDescuentoLinea($item), 2) }}
                 </p>
             </div>
 
@@ -240,7 +240,10 @@
                 <div class="flex-1 min-w-0">
                     <h3 class="font-semibold text-gray-800 text-sm truncate">{{ $item->item?->item ?? 'Servicio' }}</h3>
                     <p class="text-xs text-orange-600 font-medium mt-0.5">⭐ Servicio / Talento</p>
-                    <p class="text-sm font-bold text-gray-800 mt-1">RD$ {{ number_format($item->item?->valor ?? 0, 2) }}</p>
+                    <p class="text-xs text-gray-500 mt-1">
+                        Ref. prestador: RD$ {{ number_format($item->item?->valor ?? 0, 2) }} &bull;
+                        <span class="font-bold text-emerald-700">Sin cobro en plataforma (RD$ 0.00)</span>
+                    </p>
                     <p class="text-xs text-gray-400">Cantidad: {{ $item->cantidad }}</p>
                     {{-- Badge de estado de solicitud --}}
                     <div id="badge-solicitud-{{ $item->id_item_intencion_compra }}" class="mt-1">
@@ -250,15 +253,15 @@
                             </span>
                         @elseif($estadoSolicitud === 'aprobada')
                             <span class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full" style="background:#d1fae5;color:#065f46;">
-                                ✅ Aprobado — puedes proceder al pago
+                                ✅ Aprobada / Procesada (sin cobro)
                             </span>
                         @elseif($estadoSolicitud === 'rechazada')
                             <span class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full" style="background:#fee2e2;color:#991b1b;">
                                 ❌ Solicitud rechazada por el proveedor
                             </span>
                         @else
-                            <span class="inline-flex items-center gap-1 text-xs text-gray-400 px-2 py-0.5 rounded-full" style="background:#f3f4f6;">
-                                Marca para solicitar aprobación al proveedor
+                            <span class="inline-flex items-center gap-1 text-xs text-gray-500 px-2 py-0.5 rounded-full" style="background:#f3f4f6;">
+                                Marca para enviar solicitud al prestador (sin cobro)
                             </span>
                         @endif
                     </div>
@@ -343,30 +346,10 @@
                         Pagar Productos ({{ $carritoProducto->itemsIntencionCompra->where('es_seleccionado', 1)->count() }})
                     </button>
                 </form>
-                {{-- Servicios: solo si hay al menos uno aprobado --}}
-                @php
-                    $serviciosAprobados = $carritoServicio->itemsIntencionCompra->filter(function($i) {
-                        return \App\Models\SolicitudServicio::where('id_comprador', auth()->id())
-                            ->where('id_item', $i->id_item)
-                            ->where('estado', 'aprobada')
-                            ->exists();
-                    });
-                @endphp
-                @if($serviciosAprobados->isNotEmpty())
-                <form action="{{ route('carrito.checkout_index') }}" method="GET">
-                    <input type="hidden" name="tipo" value="servicio">
-                    <button type="submit"
-                        style="width:100%;display:flex;align-items:center;justify-content:center;gap:0.5rem;background:linear-gradient(135deg,#ea580c,#f58634);color:#fff;border:none;border-radius:0.75rem;padding:0.75rem;font-size:0.88rem;font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(245,134,52,0.3);">
-                        <svg style="width:1rem;height:1rem;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/></svg>
-                        Pagar Servicios aprobados ({{ $serviciosAprobados->count() }})
-                    </button>
-                </form>
-                @else
-                <div style="width:100%;display:flex;align-items:center;justify-content:center;gap:0.5rem;background:#f3f4f6;color:#9ca3af;border:none;border-radius:0.75rem;padding:0.75rem;font-size:0.85rem;font-weight:600;">
-                    <svg style="width:1rem;height:1rem;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                    Servicios pendientes de aprobación
+                {{-- Servicios: flujo sin cobro al solicitante (solo solicitud al prestador) --}}
+                <div style="width:100%;display:flex;align-items:center;justify-content:center;gap:0.5rem;background:#fff7ed;color:#9a3412;border:1px solid #fed7aa;border-radius:0.75rem;padding:0.75rem;font-size:0.8rem;font-weight:600;text-align:center;">
+                    <span>⭐ Los servicios no se pagan en línea: marca el servicio arriba para enviar tu solicitud sin cobro al prestador.</span>
                 </div>
-                @endif
             </div>
             @else
             @php
@@ -375,28 +358,9 @@
                 $esCarritoSoloServicio = $soloServicioCarrito && (!$soloProductoCarrito || $soloProductoCarrito->itemsIntencionCompra->isEmpty());
             @endphp
             @if($esCarritoSoloServicio)
-                @php
-                    $serviciosAprobadosSolo = $soloServicioCarrito->itemsIntencionCompra->filter(function($i) {
-                        return \App\Models\SolicitudServicio::where('id_comprador', auth()->id())
-                            ->where('id_item', $i->id_item)
-                            ->where('estado', 'aprobada')
-                            ->exists();
-                    });
-                @endphp
-                @if($serviciosAprobadosSolo->isNotEmpty())
-                <form action="{{ route('carrito.checkout_index') }}" method="GET">
-                    <input type="hidden" name="tipo" value="servicio">
-                    <button type="submit"
-                        class="w-full mt-4 text-white py-3 rounded-xl font-medium shadow"
-                        style="background:linear-gradient(135deg,#ea580c,#f58634);">
-                        Proceder al Pago de Servicios
-                    </button>
-                </form>
-                @else
-                <div class="mt-4 text-center text-sm text-gray-400 bg-gray-50 rounded-xl py-3 px-4">
-                    Marca un servicio para solicitar aprobación al proveedor antes de pagar.
+                <div class="mt-4 text-center text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl py-3 px-4 font-medium">
+                    Marca un servicio arriba para seleccionar la fecha y enviar tu solicitud sin costo en plataforma al prestador.
                 </div>
-                @endif
             @else
             <form action="{{ route('carrito.checkout_index') }}" method="GET">
                 <button type="submit"
@@ -711,10 +675,10 @@
         if (!badge) return;
         const map = {
             'pendiente_aprobacion': '<span class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full" style="background:#fef3c7;color:#92400e;">⏳ Solicitud pendiente de aprobación</span>',
-            'aprobada':  '<span class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full" style="background:#d1fae5;color:#065f46;">✅ Aprobado — puedes proceder al pago</span>',
+            'aprobada':  '<span class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full" style="background:#d1fae5;color:#065f46;">✅ Aprobada / Procesada (sin cobro)</span>',
             'rechazada': '<span class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full" style="background:#fee2e2;color:#991b1b;">❌ Solicitud rechazada por el proveedor</span>',
         };
-        badge.innerHTML = map[estado] || '<span class="inline-flex items-center gap-1 text-xs text-gray-400 px-2 py-0.5 rounded-full" style="background:#f3f4f6;">Marca para solicitar aprobación al proveedor</span>';
+        badge.innerHTML = map[estado] || '<span class="inline-flex items-center gap-1 text-xs text-gray-500 px-2 py-0.5 rounded-full" style="background:#f3f4f6;">Marca para enviar solicitud al prestador (sin cobro)</span>';
     }
 
     function buildProveedorHtml(prov) {
@@ -804,9 +768,9 @@
             ${provHtml}
             <div style="text-align:center;padding:0.25rem 0;">
                 <div style="font-size:2rem;margin-bottom:0.5rem;">📋</div>
-                <p style="font-weight:700;color:#374151;margin-bottom:0.5rem;">Solicitar aprobación al proveedor</p>
+                <p style="font-weight:700;color:#374151;margin-bottom:0.5rem;">Enviar solicitud de servicio (sin cobro)</p>
                 <p style="font-size:0.85rem;color:#6b7280;line-height:1.5;margin-bottom:1rem;">
-                    Para contratar este servicio, el proveedor debe aprobar tu solicitud primero.
+                    Esta solicitud no genera ningún cobro en la plataforma. Al ser aprobada por el prestador, se descontará un derecho de publicación de su servicio.
                 </p>
                 
                 <div style="text-align:left;background:#f9fafb;border:1px solid #e5e7eb;border-radius:0.75rem;padding:1rem;margin-bottom:1rem;">
@@ -1167,8 +1131,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 window.totalImpuestos = parseFloat(data.totales.total_impuestos ?? 0);
                 document.querySelector('.total_articulos').textContent = formatter.format(data.totales.total_articulos);
                 document.querySelector('.total_descuento').textContent = '-' + formatter.format(data.totales.total_descuento);
-                document.querySelector('.total_impuestos').textContent = 'RD$ ' + formatter.format(data.totales.total_impuestos);
-                document.getElementById('total_estimado').textContent = formatter.format(window.baseTotalEstimado + window.totalImpuestos + (window.costoEnvioActual ?? 0));
+                document.querySelector('.total_impuestos').textContent = 'RD$ ' + formatter.format(data.totales.total_impuestos + (window.impuestosEnvioActual ?? 0));
+                document.getElementById('total_estimado').textContent = formatter.format(window.baseTotalEstimado + window.totalImpuestos + (window.impuestosEnvioActual ?? 0) + (window.costoEnvioActual ?? 0));
                 if (typeof recalcularEnvio === 'function') recalcularEnvio();
                 // Actualizar conteo de botones de pago
                 actualizarConteoBotones();
@@ -1532,9 +1496,11 @@ enviarBtn?.addEventListener("click", async () => {
 </script>
 
 <script>
-// Cálculo de envío en carrito
+// Cálculo de envío en carrito (incluyendo 18% ITBIS del envío)
 window.costoEnvioActual = 0;
+window.impuestosEnvioActual = 0;
 const municipioCarrito = @json($municipioDefault ?? '');
+const itbisPctCarrito = parseFloat("{{ \App\Services\CheckoutService::obtenerTasasImpuestos()['itbis'] ?? 18.00 }}") || 18.0;
 
 function agregarDiasHabiles(desde, dias) {
     const fecha = new Date(desde);
@@ -1555,20 +1521,31 @@ function formatearFecha(fecha) {
 window.baseTotalEstimado = parseFloat("{{ $totales['total_estimado'] ?? 0 }}");
 window.totalImpuestos = parseFloat("{{ $totales['total_impuestos'] ?? 0 }}");
 window.costoEnvioActual = 0;
+window.impuestosEnvioActual = 0;
+
+function actualizarTotalesConEnvioUI(formatter) {
+    const impTotal = (window.totalImpuestos || 0) + (window.impuestosEnvioActual || 0);
+    const totalConTodo = (window.baseTotalEstimado || 0) + impTotal + (window.costoEnvioActual || 0);
+    const impEl = document.querySelector('.total_impuestos');
+    const totalEstEl = document.getElementById('total_estimado');
+    if (impEl) impEl.textContent = 'RD$ ' + formatter.format(impTotal);
+    if (totalEstEl) totalEstEl.textContent = formatter.format(totalConTodo);
+}
 
 window.recalcularEnvio = function() {
     const elCosto = document.getElementById('carrito-envio-costo');
     const elDias  = document.getElementById('carrito-envio-dias');
-    const totalEstEl = document.getElementById('total_estimado');
     const totalSinEnvio = window.baseTotalEstimado;
     const formatter = new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const productosChecks = document.querySelectorAll('.item-checkbox.item-seleccionado:checked');
 
-    if (!municipioCarrito || totalSinEnvio <= 0) {
+    if (!municipioCarrito || totalSinEnvio <= 0 || productosChecks.length === 0) {
         window.costoEnvioActual = 0;
+        window.impuestosEnvioActual = 0;
         if (elCosto) { elCosto.textContent = 'Gratis'; elCosto.style.color = '#16a34a'; }
         if (elDias) elDias.classList.add('hidden');
         document.getElementById('carrito-espera-admin-delivery')?.classList.add('hidden');
-        if (totalEstEl) totalEstEl.textContent = formatter.format(totalSinEnvio + window.totalImpuestos);
+        actualizarTotalesConEnvioUI(formatter);
         return;
     }
 
@@ -1577,7 +1554,7 @@ window.recalcularEnvio = function() {
     let maxAncho = 0;
     let maxProfundo = 0;
 
-    document.querySelectorAll('.item-checkbox:checked').forEach(cb => {
+    productosChecks.forEach(cb => {
         const peso = parseFloat(cb.getAttribute('data-peso') || 0);
         const alto = parseFloat(cb.getAttribute('data-alto') || 0);
         const ancho = parseFloat(cb.getAttribute('data-ancho') || 0);
@@ -1606,7 +1583,9 @@ window.recalcularEnvio = function() {
             if (!elCosto) return;
             const costo = parseFloat(d.costo_envio_total ?? 0);
             if (d.success && costo > 0) {
+                const itbisEnvio = parseFloat(d.itbis_envio ?? (costo * itbisPctCarrito / 100)) || 0;
                 window.costoEnvioActual = costo;
+                window.impuestosEnvioActual = itbisEnvio;
                 elCosto.textContent = 'RD$ ' + formatter.format(costo);
                 elCosto.style.color = '#374151';
                 document.getElementById('carrito-espera-admin-delivery')?.classList.add('hidden');
@@ -1617,29 +1596,32 @@ window.recalcularEnvio = function() {
                 }
             } else if (d.error_code === 'MISSING_DELIVERY_TARIFF') {
                 window.costoEnvioActual = 0;
+                window.impuestosEnvioActual = 0;
                 elCosto.textContent = 'No se pudo calcular el envío';
                 elCosto.style.color = '#ef4444';
                 if (elDias) elDias.classList.add('hidden');
                 document.getElementById('carrito-espera-admin-delivery')?.classList.remove('hidden');
             } else {
                 window.costoEnvioActual = 0;
+                window.impuestosEnvioActual = 0;
                 elCosto.textContent = 'Gratis';
                 elCosto.style.color = '#16a34a';
                 document.getElementById('carrito-espera-admin-delivery')?.classList.add('hidden');
                 if (elDias) elDias.classList.add('hidden');
             }
-            // Sumar envío y impuestos al total estimado
-            if (totalEstEl) totalEstEl.textContent = formatter.format(window.baseTotalEstimado + window.totalImpuestos + window.costoEnvioActual);
+            // Sumar envío y total de impuestos (artículos + ITBIS de envío)
+            actualizarTotalesConEnvioUI(formatter);
         })
         .catch(() => {
             window.costoEnvioActual = 0;
+            window.impuestosEnvioActual = 0;
             if (elCosto) {
                 elCosto.textContent = 'No se pudo calcular el envío';
                 elCosto.style.color = '#ef4444';
             }
             if (elDias) elDias.classList.add('hidden');
             document.getElementById('carrito-espera-admin-delivery')?.classList.remove('hidden');
-            if (totalEstEl) totalEstEl.textContent = formatter.format(window.baseTotalEstimado + window.totalImpuestos);
+            actualizarTotalesConEnvioUI(formatter);
         });
 };
 

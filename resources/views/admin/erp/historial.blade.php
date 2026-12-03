@@ -16,6 +16,19 @@
             </div>
         </div>
 
+        @if(session('success'))
+            <div class="mb-4 bg-green-50 border border-green-200 text-green-800 rounded-xl px-4 py-3 text-sm">
+                {{ session('success') }}
+            </div>
+        @endif
+        @if($errors->any())
+            <div class="mb-4 bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-3 text-sm">
+                @foreach($errors->all() as $err)
+                    <p>{{ $err }}</p>
+                @endforeach
+            </div>
+        @endif
+
         {{-- KPIs --}}
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
             <div class="bg-white rounded-xl border border-gray-100 p-4 shadow-sm flex items-center gap-4">
@@ -86,6 +99,17 @@
                         </select>
                     </div>
 
+                    @if($tab === 'ventas')
+                    <div>
+                        <label class="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Comprobante</label>
+                        <select name="tipo_comprobante" class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent bg-white w-40">
+                            <option value="">Todos (E31/E32)</option>
+                            <option value="E31" {{ request('tipo_comprobante') === 'E31' ? 'selected' : '' }}>Crédito Fiscal (E31)</option>
+                            <option value="E32" {{ request('tipo_comprobante') === 'E32' ? 'selected' : '' }}>Consumidor Final (E32)</option>
+                        </select>
+                    </div>
+                    @endif
+
                     <div>
                         <label class="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Desde</label>
                         <input type="date" name="fecha_desde" value="{{ request('fecha_desde') }}"
@@ -98,7 +122,7 @@
                                class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent bg-white">
                     </div>
 
-                    <div class="flex gap-2">
+                    <div class="flex flex-wrap gap-2">
                         <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition-all">
                             Filtrar
                         </button>
@@ -106,7 +130,13 @@
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                             Exportar PDF
                         </a>
-                        @if(request('buscar') || request('fecha_desde') || request('fecha_hasta') || request('estatus'))
+                        @if($tab === 'ventas')
+                        <a href="{{ route('admin.reporte_dgii.csv', request()->query()) }}" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition-all flex items-center gap-1.5" title="Descargar reporte CSV/Excel listo para Facturador DGII y Formato 607">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                            Exportar DGII (CSV)
+                        </a>
+                        @endif
+                        @if(request('buscar') || request('fecha_desde') || request('fecha_hasta') || request('estatus') || request('tipo_comprobante'))
                             <a href="{{ route('admin.erp.historial', ['tab' => $tab]) }}" class="border border-gray-200 text-gray-600 hover:bg-gray-100 px-5 py-2 rounded-lg text-sm font-semibold transition-all">
                                 Limpiar
                             </a>
@@ -124,6 +154,7 @@
                                 <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase">Orden</th>
                                 <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase">Cliente</th>
                                 <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase">Detalle Pago</th>
+                                <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase">Fiscal / e-NCF</th>
                                 <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase text-right">Monto Total</th>
                                 <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase text-center">Estatus</th>
                                 <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase text-center">Acciones</th>
@@ -136,13 +167,13 @@
                                         @if(!empty($pago->is_talent_registration))
                                             <p class="text-sm font-bold text-gray-800">{{ $pago->id_pago_compra }}</p>
                                             <p class="text-xs text-emerald-600 font-semibold mt-0.5">Registro de Talento-Servicio</p>
-                                            <p class="text-[11px] text-gray-400 mt-0.5">{{ $pago->fecha ? $pago->fecha->format('d/m/Y h:i A') : '-' }}</p>
+                                            <p class="text-[11px] text-gray-400 mt-0.5">{{ $pago->fecha ? $pago->fecha->copy()->timezone('America/Santo_Domingo')->format('d/m/Y h:i A') : '-' }}</p>
                                             <p class="text-xs font-semibold text-gray-700 mt-1 truncate max-w-[180px]" title="{{ $pago->talent_name }}">
                                                 Servicio: {{ $pago->talent_name }}
                                             </p>
                                         @else
                                             <p class="text-sm font-bold text-gray-800">#{{ Str::limit($pago->id_pago_compra, 8, '...') }}</p>
-                                            <p class="text-[11px] text-gray-400 mt-0.5">{{ $pago->fecha ? $pago->fecha->format('d/m/Y h:i A') : '-' }}</p>
+                                            <p class="text-[11px] text-gray-400 mt-0.5">{{ $pago->fecha ? $pago->fecha->copy()->timezone('America/Santo_Domingo')->format('d/m/Y h:i A') : '-' }}</p>
                                         @endif
                                     </td>
                                     <td class="px-6 py-4">
@@ -212,6 +243,32 @@
                                             <span class="text-gray-400">Sin detalles de pago</span>
                                         @endif
                                     </td>
+                                    <td class="px-6 py-4 text-xs">
+                                        @if(($pago->tipo_comprobante ?? 'E32') === 'E31')
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800">E31 Crédito Fiscal</span>
+                                            <p class="font-mono text-[11px] text-gray-800 mt-0.5">RNC: {{ $pago->rnc_cliente ?? 'N/A' }}</p>
+                                            @if($pago->razon_social)
+                                                <p class="text-[10px] text-gray-500 truncate max-w-[160px]" title="{{ $pago->razon_social }}">{{ $pago->razon_social }}</p>
+                                            @endif
+                                        @else
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-gray-600">E32 Cons. Final</span>
+                                        @endif
+
+                                        @if(!empty($pago->is_talent_registration))
+                                            <p class="text-[10px] text-purple-600 font-semibold mt-0.5">Publicación Talento (ITBIS 18%)</p>
+                                        @endif
+
+                                        <form method="POST" action="{{ route('admin.compras.ncf', $pago->id_pago_compra) }}" class="mt-2 flex items-center gap-1">
+                                            @csrf
+                                            <input type="text" name="ncf" value="{{ $pago->ncf }}" required maxlength="30"
+                                                   placeholder="Pegar e-NCF..."
+                                                   class="w-32 border border-gray-200 rounded px-2 py-1 text-[11px] font-mono uppercase focus:outline-none focus:ring-1 focus:ring-emerald-500 {{ $pago->ncf ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-bold' : 'bg-white' }}">
+                                            <button type="submit" title="Guardar e-NCF"
+                                                class="bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-1 rounded text-[11px] font-bold transition-colors">
+                                                OK
+                                            </button>
+                                        </form>
+                                    </td>
                                     <td class="px-6 py-4 text-sm font-bold text-right text-gray-800">
                                         RD$ {{ number_format($pago->total, 2) }}
                                     </td>
@@ -225,15 +282,21 @@
                                         </span>
                                     </td>
                                     <td class="px-6 py-4 text-center">
-                                        <div class="flex items-center justify-center gap-2">
+                                        <div class="flex items-center justify-center gap-2 flex-wrap">
                                             @if(!empty($pago->is_talent_registration))
-                                                <a href="{{ route('producto.detalle', $pago->talent_id) }}" target="_blank"
+                                                <a href="{{ route('admin.compras.show', $pago->id_pago_compra) }}"
                                                    class="text-emerald-600 hover:text-emerald-800 text-xs font-bold border border-emerald-100 hover:bg-emerald-50 px-2.5 py-1 rounded-lg transition-all">
+                                                    Ver / e-NCF
+                                                </a>
+                                                <a href="{{ route('admin.compras.factura_pdf', $pago->id_pago_compra) }}"
+                                                   class="text-blue-600 hover:text-blue-800 text-xs font-bold border border-blue-100 hover:bg-blue-50 px-2.5 py-1 rounded-lg transition-all"
+                                                   title="Descargar Factura Fiscal PDF">
+                                                    Factura PDF
+                                                </a>
+                                                <a href="{{ route('producto.detalle', $pago->talent_id) }}" target="_blank"
+                                                   class="text-gray-600 hover:text-gray-800 text-xs font-bold border border-gray-200 hover:bg-gray-50 px-2.5 py-1 rounded-lg transition-all">
                                                     Ver Servicio
                                                 </a>
-                                                <span class="text-xs text-gray-400 font-semibold px-2.5 py-1 border border-gray-100 bg-gray-50 rounded-lg">
-                                                    N/A Envío
-                                                </span>
                                             @else
                                                 <a href="{{ route('admin.compras.show', $pago->id_pago_compra) }}" 
                                                    class="text-emerald-600 hover:text-emerald-800 text-xs font-bold border border-emerald-100 hover:bg-emerald-50 px-2.5 py-1 rounded-lg transition-all">
@@ -250,7 +313,7 @@
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="6" class="px-6 py-12 text-center text-gray-400">
+                                    <td colspan="7" class="px-6 py-12 text-center text-gray-400">
                                         No se encontraron ventas finalizadas.
                                     </td>
                                 </tr>

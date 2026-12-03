@@ -3,6 +3,17 @@
 @section('title', 'Cambialord - Agregar talento')
 
 @section('content')
+@php
+    $tarifaPub = (float) ($montoRegistro ?? \App\Models\ConfigTarifaCategoria29::vigente()->monto_registro);
+    $itbisPubPct = (float) ($itbisPct ?? (\App\Services\CheckoutService::obtenerTasasImpuestos()['itbis'] ?? 18.00));
+    $cantIni = max(1, (int) old('cantidad', 1));
+    $subIni = round($tarifaPub * $cantIni, 2);
+    $itbIni = $subIni > 0 ? round($subIni * ($itbisPubPct / 100), 2) : 0.00;
+    $totIni = round($subIni + $itbIni, 2);
+    $tipoFiscalIni = old('tipo_comprobante', $datosFiscales['tipo_comprobante'] ?? 'E32');
+    $rncIni = old('rnc_cliente', $datosFiscales['rnc_cliente'] ?? '');
+    $razonIni = old('razon_social', $datosFiscales['razon_social'] ?? '');
+@endphp
 <div class="min-h-screen bg-gray-50 py-5">
     <div class="max-w-xl mx-auto px-4">
         @include('components.btn-volver', ['backUrl' => route('items.admintalento')])
@@ -92,8 +103,9 @@
                     <div>
                         <label for="cantidad" class="flex items-center gap-1 text-xs font-medium text-gray-700 mb-0.5">Cantidad de servicios <span class="text-red-500">*</span></label>
                         <input type="number" id="cantidad" name="cantidad" value="{{ old('cantidad', 1) }}" min="1" max="999" required
+                               oninput="recalcularResumenTalento()"
                                class="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary">
-                        <p class="text-[11px] text-gray-400 mt-0.5">Cuántas veces se puede contratar este servicio. El costo de publicación es <span class="font-semibold text-primary">RD$ {{ number_format($montoRegistro, 2) }}</span> × cantidad.</p>
+                        <p class="text-[11px] text-gray-400 mt-0.5">Cuántas veces se puede contratar este servicio. Tarifa: <span class="font-semibold text-primary">RD$ {{ number_format($tarifaPub, 2) }}</span> × cantidad (+ {{ rtrim(rtrim(number_format($itbisPubPct, 2, '.', ''), '0'), '.') }}% ITBIS).</p>
                         @error('cantidad')<span class="text-red-500 text-xs mt-1 block">{{ $message }}</span>@enderror
                     </div>
                     <div>
@@ -173,13 +185,76 @@
                         @endfor
                     </div>
                 </div>
+                @if($tarifaPub > 0)
+                <div class="mt-5 p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-3">
+                    <div class="space-y-1.5 text-xs">
+                        <p class="text-xs font-bold text-gray-800 uppercase tracking-wide">Resumen de Publicación</p>
+                        <div class="flex justify-between text-gray-600">
+                            <span>Subtotal (<span id="resumenCantTalento">{{ $cantIni }}</span> × RD$ {{ number_format($tarifaPub, 2) }}):</span>
+                            <span id="resumenSubtotalTalento" class="font-semibold">RD$ {{ number_format($subIni, 2) }}</span>
+                        </div>
+                        <div class="flex justify-between text-gray-600">
+                            <span>ITBIS ({{ rtrim(rtrim(number_format($itbisPubPct, 2, '.', ''), '0'), '.') }}%):</span>
+                            <span id="resumenItbisTalento" class="font-semibold">RD$ {{ number_format($itbIni, 2) }}</span>
+                        </div>
+                        <div class="flex justify-between text-sm font-bold text-gray-900 pt-1.5 border-t border-gray-200">
+                            <span>Total a pagar (Azul):</span>
+                            <span id="resumenTotalTalento" class="text-primary">RD$ {{ number_format($totIni, 2) }}</span>
+                        </div>
+                    </div>
+
+                    <div class="pt-3 border-t border-gray-200">
+                        <p class="text-xs font-bold text-gray-800 mb-2">Comprobante Fiscal (DGII)</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <label class="flex items-start gap-2 p-2.5 rounded-xl border border-gray-200 bg-white cursor-pointer hover:border-blue-400 transition">
+                                <input type="radio" name="tipo_comprobante" value="E32"
+                                       {{ $tipoFiscalIni !== 'E31' ? 'checked' : '' }}
+                                       onchange="toggleCamposFiscalesTalento()"
+                                       class="mt-0.5 h-4 w-4 text-primary border-gray-300">
+                                <div>
+                                    <span class="block text-xs font-semibold text-gray-800">Consumidor Final (E32)</span>
+                                    <span class="block text-[11px] text-gray-500">Por defecto</span>
+                                </div>
+                            </label>
+                            <label class="flex items-start gap-2 p-2.5 rounded-xl border border-gray-200 bg-white cursor-pointer hover:border-blue-400 transition">
+                                <input type="radio" name="tipo_comprobante" value="E31"
+                                       {{ $tipoFiscalIni === 'E31' ? 'checked' : '' }}
+                                       onchange="toggleCamposFiscalesTalento()"
+                                       class="mt-0.5 h-4 w-4 text-primary border-gray-300">
+                                <div>
+                                    <span class="block text-xs font-semibold text-gray-800">Crédito Fiscal (E31)</span>
+                                    <span class="block text-[11px] text-gray-500">Empresas con RNC</span>
+                                </div>
+                            </label>
+                        </div>
+
+                        <div id="camposFiscalesTalentoE31" class="{{ $tipoFiscalIni === 'E31' ? '' : 'hidden' }} mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                                <label for="talento_rnc_cliente" class="block text-[11px] font-semibold text-gray-700 mb-1">RNC o Cédula <span class="text-red-500">*</span></label>
+                                <input type="text" id="talento_rnc_cliente" name="rnc_cliente" value="{{ $rncIni }}"
+                                       maxlength="13" inputmode="numeric" placeholder="9 dígitos (RNC) u 11 (Cédula)"
+                                       class="w-full bg-white border border-gray-300 rounded-lg px-3 py-1.5 text-xs font-mono">
+                                @error('rnc_cliente')<span class="text-red-500 text-[11px] mt-0.5 block">{{ $message }}</span>@enderror
+                            </div>
+                            <div>
+                                <label for="talento_razon_social" class="block text-[11px] font-semibold text-gray-700 mb-1">Razón Social <span class="text-red-500">*</span></label>
+                                <input type="text" id="talento_razon_social" name="razon_social" value="{{ $razonIni }}"
+                                       maxlength="255" placeholder="Ej: Empresa SRL"
+                                       class="w-full bg-white border border-gray-300 rounded-lg px-3 py-1.5 text-xs">
+                                @error('razon_social')<span class="text-red-500 text-[11px] mt-0.5 block">{{ $message }}</span>@enderror
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                @endif
+
                 <div class="flex justify-between mt-4">
                     <button type="button" onclick="goToStep(1)" class="px-5 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium">
                         <svg class="w-4 h-4 inline mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg> Anterior
                     </button>
                     <button type="submit" id="submitBtn" class="px-6 py-2 bg-secondary text-white rounded-lg hover:bg-hoverSecondary font-medium shadow-sm flex items-center gap-2">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                        Publicar talento
+                        {{ $tarifaPub > 0 ? 'Pagar y publicar talento' : 'Publicar talento' }}
                     </button>
                 </div>
             </div>
@@ -259,7 +334,38 @@ function contarCaracteres(textarea, contadorId) {
     }
 }
 
+const tarifaBaseTalento = {{ $tarifaPub }};
+const itbisPctTalento = {{ $itbisPubPct }};
+
+function recalcularResumenTalento() {
+    if (tarifaBaseTalento <= 0) return;
+    const cant = Math.max(1, parseInt(document.getElementById('cantidad')?.value || '1', 10) || 1);
+    const subtotal = Math.round(tarifaBaseTalento * cant * 100) / 100;
+    const itbis = subtotal > 0 ? Math.round(subtotal * (itbisPctTalento / 100) * 100) / 100 : 0;
+    const total = Math.round((subtotal + itbis) * 100) / 100;
+    const fmt = (n) => 'RD$ ' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const cEl = document.getElementById('resumenCantTalento');
+    const sEl = document.getElementById('resumenSubtotalTalento');
+    const iEl = document.getElementById('resumenItbisTalento');
+    const tEl = document.getElementById('resumenTotalTalento');
+    if (cEl) cEl.textContent = String(cant);
+    if (sEl) sEl.textContent = fmt(subtotal);
+    if (iEl) iEl.textContent = fmt(itbis);
+    if (tEl) tEl.textContent = fmt(total);
+}
+
+function toggleCamposFiscalesTalento() {
+    const tipo = document.querySelector('input[name="tipo_comprobante"]:checked')?.value || 'E32';
+    const box = document.getElementById('camposFiscalesTalentoE31');
+    if (box) {
+        box.classList.toggle('hidden', tipo !== 'E31');
+    }
+}
+
 document.addEventListener('DOMContentLoaded', function() {
+    recalcularResumenTalento();
+    toggleCamposFiscalesTalento();
     // -- Imagen principal --
     const inp = document.getElementById('imagen_principal');
     const placeholder = document.getElementById('imgPrincipalPlaceholder');
@@ -347,6 +453,26 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         if (msgImg) msgImg.classList.add('hidden');
         if (contenedor) contenedor.classList.remove('border-red-400');
+
+        if (tarifaBaseTalento > 0) {
+            const tipo = document.querySelector('input[name="tipo_comprobante"]:checked')?.value || 'E32';
+            if (tipo === 'E31') {
+                const rncRaw = (document.getElementById('talento_rnc_cliente')?.value || '').replace(/[^0-9]/g, '');
+                const razon = (document.getElementById('talento_razon_social')?.value || '').trim();
+                if (rncRaw.length !== 9 && rncRaw.length !== 11) {
+                    e.preventDefault();
+                    alert('Para Crédito Fiscal (E31), el RNC debe tener 9 dígitos o la Cédula 11 dígitos.');
+                    document.getElementById('talento_rnc_cliente')?.focus();
+                    return;
+                }
+                if (!razon) {
+                    e.preventDefault();
+                    alert('Para Crédito Fiscal (E31), debes ingresar la Razón Social.');
+                    document.getElementById('talento_razon_social')?.focus();
+                    return;
+                }
+            }
+        }
 
         document.getElementById('valor').value = document.getElementById('valor').value.replace(/,/g, '');
 

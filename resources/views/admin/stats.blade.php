@@ -1163,7 +1163,7 @@ document.addEventListener('DOMContentLoaded', () => {
     <div id="cfgMsgOk" style="display:none;background:#d1fae5;border:1px solid #a7f3d0;border-radius:6px;padding:10px 14px;color:#065f46;font-size:.875rem;margin-bottom:14px;">Configuración guardada correctamente.</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px;margin-bottom:20px;">
       <div>
-        <label style="display:block;font-size:.85rem;font-weight:600;color:#374151;margin-bottom:4px;">Monto de registro (RD$)</label>
+        <label style="display:block;font-size:.85rem;font-weight:600;color:#374151;margin-bottom:4px;">Tarifa publicación/recarga X (RD$ + ITBIS 18%)</label>
         <input id="cfgMonto" type="number" min="0" step="0.01" value="{{ $configTarifa->monto_registro ?? 0 }}"
                style="width:100%;border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;font-size:.9rem;box-sizing:border-box;">
       </div>
@@ -1185,10 +1185,10 @@ document.addEventListener('DOMContentLoaded', () => {
   </div>
 
   {{-- 
-       Configuración de Impuestos (ITBIS / ISR) e Impuestos por Categoría
+       Configuración de Impuestos (ITBIS) e Impuestos por Categoría
   --}}
   <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:20px 24px;margin-bottom:24px;">
-    <h2 style="font-size:1.1rem;font-weight:700;color:#1e293b;margin:0 0 16px;">📊 Configuración de Impuestos (ITBIS / ISR)</h2>
+    <h2 style="font-size:1.1rem;font-weight:700;color:#1e293b;margin:0 0 16px;">📊 Configuración de Impuestos (ITBIS)</h2>
     <div id="cfgImpuestosMsgOk" style="display:none;background:#d1fae5;border:1px solid #a7f3d0;border-radius:6px;padding:10px 14px;color:#065f46;font-size:.875rem;margin-bottom:14px;">Configuración de impuestos guardada correctamente.</div>
     
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin-bottom:24px;">
@@ -1197,14 +1197,14 @@ document.addEventListener('DOMContentLoaded', () => {
         <input id="cfgImpuestoITBIS" type="number" min="0" max="100" step="0.01" style="width:100%;border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;font-size:.9rem;box-sizing:border-box;">
       </div>
       <div>
-        <label style="display:block;font-size:.85rem;font-weight:600;color:#374151;margin-bottom:4px;">Tasa ISR Global (%)</label>
-        <input id="cfgImpuestoISR" type="number" min="0" max="100" step="0.01" style="width:100%;border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;font-size:.9rem;box-sizing:border-box;">
+        <label style="display:block;font-size:.85rem;font-weight:600;color:#64748b;margin-bottom:4px;">ISR Servicios (Cat. 29)</label>
+        <div style="padding:8px 12px;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;font-size:.85rem;color:#64748b;">Desactivado (0%) — solo ITBIS en publicaciones</div>
       </div>
     </div>
     
     <div style="margin-bottom:20px;">
-      <h3 style="font-size:.95rem;font-weight:700;color:#374151;margin:0 0 10px;">Exención de Impuestos por Categoría</h3>
-      <p style="font-size:.78rem;color:#64748b;margin:0 0 14px;">Define qué categorías de artículos están sujetas a impuestos (ITBIS o ISR) al realizar el checkout.</p>
+      <h3 style="font-size:.95rem;font-weight:700;color:#374151;margin:0 0 10px;">Exención de ITBIS por Categoría</h3>
+      <p style="font-size:.78rem;color:#64748b;margin:0 0 14px;">Define qué categorías de productos están sujetas a ITBIS al realizar el checkout.</p>
       
       <div style="overflow-x:auto;">
         <table style="width:100%;border-collapse:collapse;font-size:.85rem;">
@@ -1528,13 +1528,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   window.renderImpuestosConfig = function(config, categorias) {
     var itbisRow = config.find(function(c) { return c.clave === 'itbis'; });
-    var isrRow = config.find(function(c) { return c.clave === 'isr'; });
-    
     var itbisInput = document.getElementById('cfgImpuestoITBIS');
-    var isrInput = document.getElementById('cfgImpuestoISR');
-    
     if (itbisRow && itbisInput) itbisInput.value = itbisRow.porcentaje;
-    if (isrRow && isrInput) isrInput.value = isrRow.porcentaje;
     
     var tbody = document.getElementById('tbodyCategoriasImpuestos');
     if (!tbody) return;
@@ -1563,18 +1558,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (msg) msg.style.display = 'none';
     
     var itbisVal = parseFloat(document.getElementById('cfgImpuestoITBIS').value || 0);
-    var isrVal = parseFloat(document.getElementById('cfgImpuestoISR').value || 0);
-    
+
     Promise.all([
       fetch('/admin/estadisticas/delivery-config/itbis', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken || csrf, 'Accept': 'application/json' },
         body: JSON.stringify({ porcentaje: itbisVal })
-      }),
-      fetch('/admin/estadisticas/delivery-config/isr', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken || csrf, 'Accept': 'application/json' },
-        body: JSON.stringify({ porcentaje: isrVal })
       })
     ])
     .then(function() {

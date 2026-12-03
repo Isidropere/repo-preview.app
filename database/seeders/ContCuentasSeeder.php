@@ -40,6 +40,11 @@ class ContCuentasSeeder extends Seeder
             ['codigo' => '6', 'nombre' => 'GASTOS', 'tipo' => 'gasto', 'nivel' => 1, 'id_padre' => null, 'permite_movimiento' => false],
             ['codigo' => '6.1', 'nombre' => 'GASTOS ADMINISTRATIVOS', 'tipo' => 'gasto', 'nivel' => 2, 'id_padre' => 17, 'permite_movimiento' => true],
             ['codigo' => '6.2', 'nombre' => 'GASTOS DE ENVÍO', 'tipo' => 'gasto', 'nivel' => 2, 'id_padre' => 17, 'permite_movimiento' => true],
+
+            // SUBCUENTAS ADICIONALES (Envíos e Impuestos DGII)
+            ['codigo' => '4.3', 'nombre' => 'INGRESOS POR ENVÍOS', 'tipo' => 'ingreso', 'nivel' => 2, 'id_padre' => 12, 'permite_movimiento' => true],
+            ['codigo' => '2.1.02', 'nombre' => 'ITBIS POR PAGAR (DGII)', 'tipo' => 'pasivo', 'nivel' => 3, 'id_padre' => 8, 'permite_movimiento' => true],
+            ['codigo' => '2.1.03', 'nombre' => 'ISR RETENIDO POR PAGAR (DGII)', 'tipo' => 'pasivo', 'nivel' => 3, 'id_padre' => 8, 'permite_movimiento' => true],
         ];
 
         // Insertar uno por uno para asegurar que los IDs coincidan con las referencias id_padre manuales

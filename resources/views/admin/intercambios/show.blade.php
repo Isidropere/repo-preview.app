@@ -21,10 +21,14 @@ function btnCopiar(string $id, string $label = ''): string {
 @endphp
 
 @section('content')
+@php
+    $esSoloContable = auth()->user()->isContableUser() && !auth()->user()->isAdmin && !auth()->user()->isSuperAdmin;
+    $backIntercambiosUrl = $esSoloContable ? route('admin.erp.historial', ['tab' => 'intercambios']) : route('admin.index', ['tab' => 'intercambios']);
+@endphp
 <div class="min-h-screen bg-gray-50 py-8">
     <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
 
-        @include('components.btn-volver', ['backUrl' => route('admin.index', ['tab' => 'intercambios'])])
+        @include('components.btn-volver', ['backUrl' => $backIntercambiosUrl])
 
         {{-- Spinner --}}
         <div id="pageLoader" class="flex flex-col items-center justify-center py-16 gap-3">
@@ -38,12 +42,12 @@ function btnCopiar(string $id, string $label = ''): string {
         <div id="mainContent" class="hidden">
 
             <div class="mb-5">
-                <a href="{{ route('admin.index', ['tab' => 'intercambios']) }}"
+                <a href="{{ $backIntercambiosUrl }}"
                    class="inline-flex items-center gap-2 text-sm text-gray-500 hover:text-gray-800 transition-colors">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
                     </svg>
-                    Volver a intercambios
+                    {{ $esSoloContable ? 'Volver al historial ERP' : 'Volver a intercambios' }}
                 </a>
             </div>
 
@@ -103,8 +107,8 @@ function btnCopiar(string $id, string $label = ''): string {
                     $txtIntercambio .= $dirEmisor->apto ? ", Apto {$dirEmisor->apto}" : '';
                     $txtIntercambio .= "\n";
                     $txtIntercambio .= $dirEmisor->sector ? "Sector: {$dirEmisor->sector}\n" : '';
-                    $txtIntercambio .= $dirEmisor->municipio ? "Municipio: " . ($dirEmisor->municipio->municipio ?? $dirEmisor->id_municipio) . "\n" : '';
-                    $txtIntercambio .= $dirEmisor->provincia ? "Provincia: " . ($dirEmisor->provincia->provincia ?? $dirEmisor->id_provincia) . "\n" : '';
+                    $txtIntercambio .= $dirEmisor->nombre_municipio !== 'N/A' ? "Municipio: {$dirEmisor->nombre_municipio}\n" : '';
+                    $txtIntercambio .= $dirEmisor->nombre_provincia !== 'N/A' ? "Provincia: {$dirEmisor->nombre_provincia}\n" : '';
                     $txtIntercambio .= $dirEmisor->telefono_contacto ? "Tel. contacto: {$dirEmisor->telefono_contacto}\n" : '';
                 }
 
@@ -115,8 +119,8 @@ function btnCopiar(string $id, string $label = ''): string {
                     $txtIntercambio .= $dirReceptor->apto ? ", Apto {$dirReceptor->apto}" : '';
                     $txtIntercambio .= "\n";
                     $txtIntercambio .= $dirReceptor->sector ? "Sector: {$dirReceptor->sector}\n" : '';
-                    $txtIntercambio .= $dirReceptor->municipio ? "Municipio: " . ($dirReceptor->municipio->municipio ?? $dirReceptor->id_municipio) . "\n" : '';
-                    $txtIntercambio .= $dirReceptor->provincia ? "Provincia: " . ($dirReceptor->provincia->provincia ?? $dirReceptor->id_provincia) . "\n" : '';
+                    $txtIntercambio .= $dirReceptor->nombre_municipio !== 'N/A' ? "Municipio: {$dirReceptor->nombre_municipio}\n" : '';
+                    $txtIntercambio .= $dirReceptor->nombre_provincia !== 'N/A' ? "Provincia: {$dirReceptor->nombre_provincia}\n" : '';
                     $txtIntercambio .= $dirReceptor->telefono_contacto ? "Tel. contacto: {$dirReceptor->telefono_contacto}\n" : '';
                 }
 
@@ -336,18 +340,14 @@ function btnCopiar(string $id, string $label = ''): string {
                                         </div>
                                         @endif
                                         <div class="grid grid-cols-2 gap-2">
-                                            @if($dirEmisor->municipio)
                                             <div>
                                                 <dt class="text-[10px] text-gray-400 uppercase tracking-wide">Municipio</dt>
-                                                <dd class="font-medium mt-0.5 text-gray-900">{{ $dirEmisor->municipio->municipio ?? $dirEmisor->id_municipio }}</dd>
+                                                <dd class="font-medium mt-0.5 text-gray-900">{{ $dirEmisor->nombre_municipio }}</dd>
                                             </div>
-                                            @endif
-                                            @if($dirEmisor->provincia)
                                             <div>
                                                 <dt class="text-[10px] text-gray-400 uppercase tracking-wide">Provincia</dt>
-                                                <dd class="font-medium mt-0.5 text-gray-900">{{ $dirEmisor->provincia->provincia ?? $dirEmisor->id_provincia }}</dd>
+                                                <dd class="font-medium mt-0.5 text-gray-900">{{ $dirEmisor->nombre_provincia }}</dd>
                                             </div>
-                                            @endif
                                         </div>
                                         @if($dirEmisor->telefono_contacto)
                                         <div>
@@ -380,18 +380,14 @@ function btnCopiar(string $id, string $label = ''): string {
                                         </div>
                                         @endif
                                         <div class="grid grid-cols-2 gap-2">
-                                            @if($dirReceptor->municipio)
                                             <div>
                                                 <dt class="text-[10px] text-gray-400 uppercase tracking-wide">Municipio</dt>
-                                                <dd class="font-medium mt-0.5 text-gray-900">{{ $dirReceptor->municipio->municipio ?? $dirReceptor->id_municipio }}</dd>
+                                                <dd class="font-medium mt-0.5 text-gray-900">{{ $dirReceptor->nombre_municipio }}</dd>
                                             </div>
-                                            @endif
-                                            @if($dirReceptor->provincia)
                                             <div>
                                                 <dt class="text-[10px] text-gray-400 uppercase tracking-wide">Provincia</dt>
-                                                <dd class="font-medium mt-0.5 text-gray-900">{{ $dirReceptor->provincia->provincia ?? $dirReceptor->id_provincia }}</dd>
+                                                <dd class="font-medium mt-0.5 text-gray-900">{{ $dirReceptor->nombre_provincia }}</dd>
                                             </div>
-                                            @endif
                                         </div>
                                         @if($dirReceptor->telefono_contacto)
                                         <div>
@@ -416,8 +412,8 @@ function btnCopiar(string $id, string $label = ''): string {
                             $txtDirEmisor .= "[Emisor (Recibe Solicitado)]\n";
                             $txtDirEmisor .= "Calle: {$dirEmisor->calle}" . ($dirEmisor->N_casa_edificio ? " #{$dirEmisor->N_casa_edificio}" : '') . ($dirEmisor->apto ? ", Apto {$dirEmisor->apto}" : '') . "\n";
                             $txtDirEmisor .= "Sector: " . ($dirEmisor->sector ?? 'N/A') . "\n";
-                            $txtDirEmisor .= "Municipio: " . ($dirEmisor->municipio->municipio ?? $dirEmisor->id_municipio) . "\n";
-                            $txtDirEmisor .= "Provincia: " . ($dirEmisor->provincia->provincia ?? $dirEmisor->id_provincia) . "\n";
+                            $txtDirEmisor .= "Municipio: " . $dirEmisor->nombre_municipio . "\n";
+                            $txtDirEmisor .= "Provincia: " . $dirEmisor->nombre_provincia . "\n";
                             $txtDirEmisor .= "Tel. contacto: " . ($dirEmisor->telefono_contacto ?? 'N/A');
                             
                             $txtDirecciones .= $txtDirEmisor . "\n\n";
@@ -428,8 +424,8 @@ function btnCopiar(string $id, string $label = ''): string {
                             $txtDirReceptor .= "[Receptor (Recibe Ofrecidos)]\n";
                             $txtDirReceptor .= "Calle: {$dirReceptor->calle}" . ($dirReceptor->N_casa_edificio ? " #{$dirReceptor->N_casa_edificio}" : '') . ($dirReceptor->apto ? ", Apto {$dirReceptor->apto}" : '') . "\n";
                             $txtDirReceptor .= "Sector: " . ($dirReceptor->sector ?? 'N/A') . "\n";
-                            $txtDirReceptor .= "Municipio: " . ($dirReceptor->municipio->municipio ?? $dirReceptor->id_municipio) . "\n";
-                            $txtDirReceptor .= "Provincia: " . ($dirReceptor->provincia->provincia ?? $dirReceptor->id_provincia) . "\n";
+                            $txtDirReceptor .= "Municipio: " . $dirReceptor->nombre_municipio . "\n";
+                            $txtDirReceptor .= "Provincia: " . $dirReceptor->nombre_provincia . "\n";
                             $txtDirReceptor .= "Tel. contacto: " . ($dirReceptor->telefono_contacto ?? 'N/A');
                             
                             $txtDirecciones .= $txtDirReceptor . "\n";
@@ -620,6 +616,7 @@ function btnCopiar(string $id, string $label = ''): string {
                         </dl>
                     </div>
 
+                    @if(!$esSoloContable)
                     {{-- Actualizar estado --}}
                     <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
                         <h2 class="font-semibold text-gray-800 mb-4">Actualizar Estado</h2>
@@ -703,6 +700,7 @@ function btnCopiar(string $id, string $label = ''): string {
                             Notificar a un usuario
                         </button>
                     </div>
+                    @endif
 
                     {{-- Timeline de trazabilidad --}}
                     <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">

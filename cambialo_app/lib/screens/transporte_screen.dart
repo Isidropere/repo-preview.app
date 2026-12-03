@@ -76,6 +76,9 @@ class _TransporteScreenState extends State<TransporteScreen> {
 
   double _distanciaAB = 0.0;
   double _distanciaBaseA = 0.0;
+  double _itbisPct = 18.0;
+  double _subtotalEstimado = 0.0;
+  double _impuestosEstimados = 0.0;
   double _totalEstimado = 0.0;
 
   @override
@@ -141,11 +144,14 @@ class _TransporteScreenState extends State<TransporteScreen> {
           _pesoBaseMaximo = double.tryParse(config['peso_base_maximo']?.toString() ?? '40.0') ?? 40.0;
           _intervaloPesoExtra = double.tryParse(config['intervalo_peso_extra']?.toString() ?? '20.0') ?? 20.0;
           _precioPesoExtra = double.tryParse(config['precio_peso_extra']?.toString() ?? '50.0') ?? 50.0;
+          _itbisPct = double.tryParse(config['itbis_pct']?.toString() ?? '18.0') ?? 18.0;
           _loadingCatalog = false;
         });
+      } else {
+        if (mounted) setState(() => _loadingCatalog = false);
       }
     } catch (_) {
-      setState(() => _loadingCatalog = false);
+      if (mounted) setState(() => _loadingCatalog = false);
     }
   }
 
@@ -252,7 +258,9 @@ class _TransporteScreenState extends State<TransporteScreen> {
       }
     }
 
-    _totalEstimado = estimado;
+    _subtotalEstimado = double.parse(estimado.toStringAsFixed(2));
+    _impuestosEstimados = double.parse((_subtotalEstimado * (_itbisPct / 100.0)).toStringAsFixed(2));
+    _totalEstimado = double.parse((_subtotalEstimado + _impuestosEstimados).toStringAsFixed(2));
     setState(() {});
   }
 
@@ -299,8 +307,13 @@ class _TransporteScreenState extends State<TransporteScreen> {
 
     setState(() => _submitting = true);
 
+    final int cantProductos = int.tryParse(_cantidadProductosCtrl.text) ?? 0;
+    final String tipoEfectivo = (_tipoServicio == 'transporte' && cantProductos > _limiteArticulosMudanza)
+        ? 'mudanza'
+        : _tipoServicio;
+
     final Map<String, dynamic> body = {
-      'tipo_servicio': _tipoServicio,
+      'tipo_servicio': tipoEfectivo,
       'nombre': _nombreCtrl.text.trim(),
       'apellido': _apellidoCtrl.text.trim(),
       'cedula': _cedulaCtrl.text.trim(),
@@ -314,12 +327,15 @@ class _TransporteScreenState extends State<TransporteScreen> {
       'punto_entrega_address': _entregaAddressCtrl.text.trim(),
       'piso_destino': _pisoDestino,
       'distancia_km': _distanciaAB,
+      'subtotal_estimado': _subtotalEstimado,
+      'itbis_pct': _itbisPct,
+      'impuestos_estimados': _impuestosEstimados,
       'precio_estimado_total': _totalEstimado,
-      'camion_tamano': _tipoServicio == 'mudanza' ? _camionTamano : null,
-      'cantidad_personas': _tipoServicio == 'mudanza' ? int.tryParse(_cantidadPersonasCtrl.text) : null,
-      'cantidad_productos_transporte': _tipoServicio == 'transporte' ? int.tryParse(_cantidadProductosCtrl.text) : null,
-      'peso_carga': _tipoServicio == 'transporte' ? double.tryParse(_pesoCargaCtrl.text) : null,
-      'dimensiones_carga': _tipoServicio == 'transporte' ? _dimensionesCargaCtrl.text.trim() : null,
+      'camion_tamano': tipoEfectivo == 'mudanza' ? _camionTamano : null,
+      'cantidad_personas': tipoEfectivo == 'mudanza' ? int.tryParse(_cantidadPersonasCtrl.text) : null,
+      'cantidad_productos_transporte': tipoEfectivo == 'transporte' ? int.tryParse(_cantidadProductosCtrl.text) : null,
+      'peso_carga': tipoEfectivo == 'transporte' ? double.tryParse(_pesoCargaCtrl.text) : null,
+      'dimensiones_carga': tipoEfectivo == 'transporte' ? _dimensionesCargaCtrl.text.trim() : null,
     };
 
     try {
@@ -700,7 +716,29 @@ class _TransporteScreenState extends State<TransporteScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Total Estimado:', style: TextStyle(fontSize: 15, color: kTextGray, fontWeight: FontWeight.bold)),
+              const Text('Subtotal Estimado:', style: TextStyle(fontSize: 13, color: kTextGray, fontWeight: FontWeight.w600)),
+              Text(
+                'RD\$ ${_subtotalEstimado.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 14, color: kTextDark, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('ITBIS (${_itbisPct.toStringAsFixed(0)}%):', style: const TextStyle(fontSize: 13, color: kTextGray, fontWeight: FontWeight.w600)),
+              Text(
+                'RD\$ ${_impuestosEstimados.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 14, color: kTextDark, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Total Estimado (incl. ITBIS):', style: TextStyle(fontSize: 15, color: kTextGray, fontWeight: FontWeight.bold)),
               Text(
                 'RD\$ ${_totalEstimado.toStringAsFixed(2)}',
                 style: const TextStyle(fontSize: 18, color: Colors.green, fontWeight: FontWeight.bold),

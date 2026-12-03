@@ -167,11 +167,14 @@
 
                         {{-- Desglose de totales si aplica --}}
                         @if((float) $pago->impuestos > 0 || (float) $pago->costo_envio > 0)
+                        @php $subtotalPagoHist = round((float) $pago->total - (float) $pago->impuestos - (float) $pago->costo_envio, 2); @endphp
                         <div class="px-5 py-3.5 border-t border-gray-100 flex flex-col items-end text-xs text-gray-500 gap-1.5 bg-gray-50/20">
+                            @if(empty($pago->is_delivery_payment) && $subtotalPagoHist > 0)
                             <div class="flex justify-between w-full max-w-[280px]">
                                 <span>Subtotal de productos:</span>
-                                <span class="font-medium text-gray-700">RD$ {{ number_format($pago->total - $pago->impuestos - $pago->costo_envio, 2) }}</span>
+                                <span class="font-medium text-gray-700">RD$ {{ number_format($subtotalPagoHist, 2) }}</span>
                             </div>
+                            @endif
                             @if((float) $pago->costo_envio > 0)
                             <div class="flex justify-between w-full max-w-[280px]">
                                 <span>Costo de Envío:</span>
@@ -180,7 +183,7 @@
                             @endif
                             @if((float) $pago->impuestos > 0)
                             <div class="flex justify-between w-full max-w-[280px]">
-                                <span>Impuestos:</span>
+                                <span>{{ $pago->etiqueta_impuesto }}:</span>
                                 <span class="font-medium text-gray-700">RD$ {{ number_format($pago->impuestos, 2) }}</span>
                             </div>
                             @endif
@@ -223,6 +226,19 @@
                                 @if($pago->transaction_id)
                                     <p class="text-[10px] text-gray-400 font-mono">ID Transacción: {{ $pago->transaction_id }}</p>
                                 @endif
+                                <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold {{ ($pago->tipo_comprobante ?? 'E32') === 'E31' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-gray-100 text-gray-600' }}">
+                                        {{ $pago->tipo_comprobante_label }}
+                                    </span>
+                                    @if($pago->rnc_cliente)
+                                        <span class="text-[10px] font-mono text-gray-600">RNC: {{ $pago->rnc_cliente }} ({{ $pago->razon_social }})</span>
+                                    @endif
+                                    @if($pago->ncf)
+                                        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                            e-NCF: {{ $pago->ncf }}
+                                        </span>
+                                    @endif
+                                </div>
                             </div>
                             <div class="w-full sm:w-auto">
                                 <a href="{{ route('historial.factura', $pago->id_pago_compra) }}" 
@@ -656,7 +672,7 @@
                                 </div>
                                 <div class="text-right">
                                     <p class="text-slate-400 font-medium">Fecha y Hora</p>
-                                    <p class="font-semibold text-slate-800 mt-0.5">{{ \Carbon\Carbon::parse($compraCompletada->fecha)->format('d/m/Y h:i A') }}</p>
+                                    <p class="font-semibold text-slate-800 mt-0.5">{{ \Carbon\Carbon::parse($compraCompletada->fecha)->timezone('America/Santo_Domingo')->format('d/m/Y h:i A') }}</p>
                                 </div>
                                 <div>
                                     <p class="text-slate-400 font-medium">Método de Pago</p>
@@ -683,6 +699,16 @@
                                     <p class="text-slate-400 font-medium">Código de Autorización</p>
                                     <p class="font-mono font-bold text-emerald-600 mt-0.5">{{ $compraCompletada->autorizacion_pago ?? 'N/A' }}</p>
                                 </div>
+                                <div>
+                                    <p class="text-slate-400 font-medium">Comprobante Fiscal</p>
+                                    <p class="font-semibold text-slate-800 mt-0.5">{{ $compraCompletada->tipo_comprobante_label }}</p>
+                                </div>
+                                @if($compraCompletada->rnc_cliente)
+                                <div class="text-right">
+                                    <p class="text-slate-400 font-medium">RNC / Razón Social</p>
+                                    <p class="font-mono font-semibold text-slate-800 mt-0.5">{{ $compraCompletada->rnc_cliente }} — {{ $compraCompletada->razon_social }}</p>
+                                </div>
+                                @endif
                             </div>
 
                             {{-- Artículos --}}
@@ -707,11 +733,14 @@
                             </div>
 
                             {{-- Desglose de Totales --}}
+                            @php $subtotalCompletada = round((float) $compraCompletada->total - (float) $compraCompletada->impuestos - (float) $compraCompletada->costo_envio, 2); @endphp
                             <div class="pt-4 space-y-2 text-xs">
+                                @if(empty($compraCompletada->is_delivery_payment) && $subtotalCompletada > 0)
                                 <div class="flex justify-between text-slate-500">
                                     <span>Subtotal:</span>
-                                    <span>RD$ {{ number_format($compraCompletada->total - $compraCompletada->impuestos - $compraCompletada->costo_envio, 2) }}</span>
+                                    <span>RD$ {{ number_format($subtotalCompletada, 2) }}</span>
                                 </div>
+                                @endif
                                 @if((float) $compraCompletada->costo_envio > 0)
                                     <div class="flex justify-between text-slate-500">
                                         <span>Costo de Envío:</span>
@@ -720,7 +749,7 @@
                                 @endif
                                 @if((float) $compraCompletada->impuestos > 0)
                                     <div class="flex justify-between text-slate-500">
-                                        <span>Impuestos:</span>
+                                        <span>{{ $compraCompletada->etiqueta_impuesto }}:</span>
                                         <span>RD$ {{ number_format($compraCompletada->impuestos, 2) }}</span>
                                     </div>
                                 @endif

@@ -25,9 +25,12 @@ class _PublicarTalentoScreenState extends State<PublicarTalentoScreen> {
   final _descCtrl = TextEditingController();
   final _imgUrlCtrl = TextEditingController();
   final _cantidadCtrl = TextEditingController(text: '1');
+  final _rncCtrl = TextEditingController();
+  final _razonSocialCtrl = TextEditingController();
 
   int _tipoTrans = 3; // 1=Venta, 2=Intercambio, 3=Ambos
   int _step = 1;
+  String _tipoComprobante = 'E32';
 
   // Selector de imágenes
   final ImagePicker _picker = ImagePicker();
@@ -40,6 +43,7 @@ class _PublicarTalentoScreenState extends State<PublicarTalentoScreen> {
   List<Map<String, dynamic>> _existingImages = [];
 
   double _montoRegistro = 150.0;
+  double _itbisPct = 18.0;
   bool _loadingConfig = true;
   bool _saving = false;
   String? _error;
@@ -61,6 +65,8 @@ class _PublicarTalentoScreenState extends State<PublicarTalentoScreen> {
     _descCtrl.dispose();
     _imgUrlCtrl.dispose();
     _cantidadCtrl.dispose();
+    _rncCtrl.dispose();
+    _razonSocialCtrl.dispose();
     super.dispose();
   }
 
@@ -75,6 +81,18 @@ class _PublicarTalentoScreenState extends State<PublicarTalentoScreen> {
       if (results[0].statusCode == 200) {
         final body = jsonDecode(results[0].body);
         _montoRegistro = (body['monto_registro'] as num?)?.toDouble() ?? 150.0;
+        _itbisPct = (body['itbis_pct'] as num?)?.toDouble() ?? 18.0;
+        final fiscal = body['datos_fiscales'] as Map?;
+        if (fiscal != null) {
+          final tipo = fiscal['tipo_comprobante']?.toString();
+          if (tipo == 'E31' || tipo == 'E32') {
+            _tipoComprobante = tipo!;
+          }
+          final rnc = fiscal['rnc_cliente']?.toString() ?? '';
+          final razon = fiscal['razon_social']?.toString() ?? '';
+          if (rnc.isNotEmpty) _rncCtrl.text = rnc;
+          if (razon.isNotEmpty) _razonSocialCtrl.text = razon;
+        }
       }
       if (results[1].statusCode == 200 && widget.itemId == null) {
         final body = jsonDecode(results[1].body);
@@ -428,6 +446,18 @@ class _PublicarTalentoScreenState extends State<PublicarTalentoScreen> {
       return;
     }
 
+    if (!isEdit && _totalFinal > 0 && _tipoComprobante == 'E31') {
+      final rncDigits = _rncCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+      if (rncDigits.length != 9 && rncDigits.length != 11) {
+        setState(() => _error = 'Para Crédito Fiscal (E31), el RNC debe tener 9 dígitos o la Cédula 11.');
+        return;
+      }
+      if (_razonSocialCtrl.text.trim().isEmpty) {
+        setState(() => _error = 'Para Crédito Fiscal (E31), debes ingresar la Razón Social.');
+        return;
+      }
+    }
+
     setState(() {
       _saving = true;
       _error = null;
@@ -443,7 +473,12 @@ class _PublicarTalentoScreenState extends State<PublicarTalentoScreen> {
         'id_categoria_item': '29', // Talentos
         'cantidad': (int.tryParse(_cantidadCtrl.text.trim()) ?? 1).toString(),
         'estatus': _estatus.toString(),
+        'tipo_comprobante': _tipoComprobante,
       };
+      if (_tipoComprobante == 'E31') {
+        fields['rnc_cliente'] = _rncCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+        fields['razon_social'] = _razonSocialCtrl.text.trim();
+      }
 
       if (isEdit) {
         // Enviar lista de IDs de imágenes adicionales que conservamos
@@ -561,10 +596,15 @@ class _PublicarTalentoScreenState extends State<PublicarTalentoScreen> {
     }
   }
 
-  double get _totalFinal {
-    final qty = int.tryParse(_cantidadCtrl.text.trim()) ?? 1;
-    return _montoRegistro * qty;
-  }
+  int get _cantidadServicios => int.tryParse(_cantidadCtrl.text.trim()) ?? 1;
+
+  double get _subtotalRegistro => double.parse((_montoRegistro * _cantidadServicios).toStringAsFixed(2));
+
+  double get _itbisRegistro => _subtotalRegistro > 0
+      ? double.parse((_subtotalRegistro * (_itbisPct / 100.0)).toStringAsFixed(2))
+      : 0.0;
+
+  double get _totalFinal => double.parse((_subtotalRegistro + _itbisRegistro).toStringAsFixed(2));
 
   void _nextStep() {
     if (_step == 1) {
@@ -1205,14 +1245,79 @@ class _PublicarTalentoScreenState extends State<PublicarTalentoScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(color: Colors.orange.shade50, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.orange.shade200)),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: Column(
                 children: [
-                  const Text('Monto:', style: TextStyle(fontWeight: FontWeight.w600, color: kPrimary)),
-                  Text('RD\$ ${_totalFinal.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: kPrimary)),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Subtotal ($_cantidadServicios × RD\$ ${_montoRegistro.toStringAsFixed(2)}):', style: const TextStyle(fontSize: 13, color: kTextDark)),
+                      Text('RD\$ ${_subtotalRegistro.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('ITBIS (${_itbisPct.toStringAsFixed(0)}%):', style: const TextStyle(fontSize: 13, color: kTextDark)),
+                      Text('RD\$ ${_itbisRegistro.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                    ],
+                  ),
+                  const Divider(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Total a pagar:', style: TextStyle(fontWeight: FontWeight.w700, color: kPrimary, fontSize: 15)),
+                      Text('RD\$ ${_totalFinal.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: kPrimary)),
+                    ],
+                  ),
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+            const Text('Comprobante Fiscal (DGII)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: kTextDark)),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: ChoiceChip(
+                    label: const Text('Consumidor Final (E32)', style: TextStyle(fontSize: 12)),
+                    selected: _tipoComprobante == 'E32',
+                    onSelected: (_) => setState(() => _tipoComprobante = 'E32'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ChoiceChip(
+                    label: const Text('Crédito Fiscal (E31)', style: TextStyle(fontSize: 12)),
+                    selected: _tipoComprobante == 'E31',
+                    onSelected: (_) => setState(() => _tipoComprobante = 'E31'),
+                  ),
+                ),
+              ],
+            ),
+            if (_tipoComprobante == 'E31') ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _rncCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 13,
+                decoration: InputDecoration(
+                  labelText: 'RNC o Cédula (9 u 11 dígitos) *',
+                  counterText: '',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _razonSocialCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Razón Social / Nombre *',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  isDense: true,
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
 
             Container(

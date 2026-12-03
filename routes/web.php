@@ -944,6 +944,32 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     // Panel principal con tabs (Accesible por admin, superadmin y contable)
     Route::get('/', [AdminComprasController::class, 'index'])->name('index');
 
+    // Datos Fiscales / e-NCF, Exportación DGII y Detalle/PDF de órdenes (Accesible por admin, superadmin y contable)
+    Route::post('/compras/{id}/ncf', [AdminComprasController::class, 'actualizarNcf'])->name('compras.ncf');
+    Route::get('/compras/{id}/factura-pdf', [AdminComprasController::class, 'descargarFacturaPdf'])->name('compras.factura_pdf');
+    Route::post('/compras/{id}/enviar-factura', [AdminComprasController::class, 'enviarFacturaCorreo'])->name('compras.enviar_factura');
+    Route::get('/reporte-dgii/csv', [ERPController::class, 'exportarReporteDgiiCsv'])->name('reporte_dgii.csv');
+
+    // Facturación Electrónica Automática DGII (e-CF / RFCE / E34 / ANECF)
+    Route::prefix('dgii')->name('dgii.')->controller(\App\Http\Controllers\Admin\AdminDgiiController::class)->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::post('/secuencias', 'storeSecuencia')->name('secuencias.store');
+        Route::match(['patch', 'post'], '/secuencias/{id}/toggle', 'toggleSecuencia')->name('secuencias.toggle');
+        Route::get('/secuencias/{id}/toggle', fn () => redirect()->route('admin.dgii.index'));
+        Route::post('/secuencias/{id}/anular-rango', 'anularRango')->name('secuencias.anular');
+        Route::post('/comprobantes/emitir', 'emitir')->name('comprobantes.emitir');
+        Route::post('/comprobantes/{id}/sincronizar', 'sincronizar')->name('comprobantes.sincronizar');
+        Route::post('/comprobantes/{id}/reintentar', 'reintentar')->name('comprobantes.reintentar');
+        Route::post('/comprobantes/{id}/nota-credito', 'emitirNotaCredito')->name('comprobantes.nota_credito');
+        Route::get('/comprobantes/{id}/xml/{formato?}', 'descargarXml')->name('comprobantes.xml');
+        Route::post('/diagnostico', 'diagnostico')->name('diagnostico');
+    });
+    Route::get('/compras/{id}', [AdminComprasController::class, 'showCompra'])->name('compras.show');
+    Route::get('/compras/{id}/pdf', [AdminComprasController::class, 'descargarPdf'])->name('compras.pdf');
+    Route::get('/ventas/{id}', [AdminComprasController::class, 'showVenta'])->name('ventas.show');
+    Route::get('/intercambios/{id}', [AdminComprasController::class, 'showIntercambio'])->name('intercambios.show');
+    Route::get('/intercambios/{id}/pdf', [AdminComprasController::class, 'descargarIntercambioPdf'])->name('intercambios.pdf');
+
     // --- GESTIÓN EMPRESARIAL (ERP: Super Admin o Contable) ---
     Route::middleware('superadmin_or_contable')->prefix('erp')->name('erp.')->group(function () {
         Route::get('/historial/pdf', [ERPController::class, 'descargarHistorialPdf'])->name('historial.pdf');
@@ -988,17 +1014,10 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
 
         // Compras
         Route::get('/compras', [AdminComprasController::class, 'indexCompras'])->name('compras.index');
-        Route::get('/compras/{id}', [AdminComprasController::class, 'showCompra'])->name('compras.show');
         Route::post('/compras/{id}/estado', [AdminComprasController::class, 'actualizarEstado'])->name('compras.estado');
         Route::post('/compras/{id}/tracking', [AdminComprasController::class, 'enviarTracking'])->name('compras.tracking');
-        Route::get('/compras/{id}/pdf', [AdminComprasController::class, 'descargarPdf'])->name('compras.pdf');
-
-        // Ventas
-        Route::get('/ventas/{id}', [AdminComprasController::class, 'showVenta'])->name('ventas.show');
 
         // Intercambios
-        Route::get('/intercambios/{id}', [AdminComprasController::class, 'showIntercambio'])->name('intercambios.show');
-        Route::get('/intercambios/{id}/pdf', [AdminComprasController::class, 'descargarIntercambioPdf'])->name('intercambios.pdf');
         Route::post('/intercambios/{id}/estado', [AdminComprasController::class, 'actualizarEstadoIntercambio'])->name('intercambios.estado');
         Route::post('/intercambios/{id}/tracking', [AdminComprasController::class, 'enviarTrackingIntercambio'])->name('intercambios.tracking');
 
@@ -1185,4 +1204,14 @@ Route::get('/scout-import-items', function () {
     } catch (\Exception $e) {
         return "Error al indexar: " . $e->getMessage();
     }
+});
+
+// =========================================================================
+// SERVICIOS PÚBLICOS DE RECEPCIÓN EMISOR-RECEPTOR DGII (e-CF / ARECF / ACECF)
+// =========================================================================
+Route::prefix('fe')->name('dgii.fe.')->controller(\App\Http\Controllers\DgiiFeReceptionController::class)->group(function () {
+    Route::get('/autenticacion/api/semilla', 'semilla')->name('semilla');
+    Route::post('/autenticacion/api/validacioncertificado', 'validarCertificado')->name('validar_certificado');
+    Route::post('/recepcion/api/ecf', 'recepcionEcf')->name('recepcion_ecf');
+    Route::post('/aprobacioncomercial/api/aprobacioncomercial', 'aprobacionComercial')->name('aprobacion_comercial');
 });

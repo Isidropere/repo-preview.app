@@ -268,6 +268,7 @@ class NegociacionController extends Controller
 
         $municipioUsuario = $direccion?->municipio?->municipio ?? '';
         $costoEnvioPorNeg = ['_municipio' => $municipioUsuario];
+        $desgloseEnvioPorNeg = [];
 
         if ($municipioUsuario) {
             $deliveryService = app(\App\Services\DeliveryService::class);
@@ -284,7 +285,17 @@ class NegociacionController extends Controller
                         (float) ($neg->item->profundo_cm ?? 0)
                     );
                     if ($resultado['success']) {
-                        $costoEnvioPorNeg[$neg->id_negociacion] = $resultado['costo_envio_total'] ?? 0;
+                        $base = (float) ($resultado['costo_envio_total'] ?? 0);
+                        $desgloseFiscal = isset($resultado['itbis_envio'])
+                            ? $resultado
+                            : $deliveryService->desglosarItbisEnvio($base);
+                        $costoEnvioPorNeg[$neg->id_negociacion] = (float) ($desgloseFiscal['costo_envio_con_itbis'] ?? $base);
+                        $desgloseEnvioPorNeg[$neg->id_negociacion] = [
+                            'base'      => $base,
+                            'itbis'     => (float) ($desgloseFiscal['itbis_envio'] ?? 0),
+                            'itbis_pct' => (float) ($desgloseFiscal['itbis_pct'] ?? 18.00),
+                            'total'     => $costoEnvioPorNeg[$neg->id_negociacion],
+                        ];
                     } else {
                         $costoEnvioPorNeg[$neg->id_negociacion] = (($resultado['error_code'] ?? null) === 'MISSING_DELIVERY_TARIFF' || ($resultado['error_code'] ?? null) === 'ZONA_NO_CONTEMPLADA') ? 'MISSING_DELIVERY_TARIFF' : 0;
                     }
@@ -297,7 +308,7 @@ class NegociacionController extends Controller
         $mensajesPredefinidos = \App\Models\PredefinedMessage::where('activo', true)->get();
         $accionesPredefinidas = \App\Models\PredefinedMessage::where('activo', true)->select('tipo')->distinct()->pluck('tipo');
 
-        return view('negociaciones.mis-intercambios', compact('comoEmisor', 'comoReceptor', 'tarjetas', 'costoEnvioPorNeg', 'mensajesPredefinidos', 'accionesPredefinidas'));
+        return view('negociaciones.mis-intercambios', compact('comoEmisor', 'comoReceptor', 'tarjetas', 'costoEnvioPorNeg', 'desgloseEnvioPorNeg', 'mensajesPredefinidos', 'accionesPredefinidas'));
     }
 
     public function contarPendientes()

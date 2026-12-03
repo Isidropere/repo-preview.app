@@ -148,6 +148,80 @@
                         </div>
                         @endif
 
+                        {{-- Comprobante Fiscal (DGII) --}}
+                        @php
+                            $tipoComprobanteActual = old('tipo_comprobante', $datosFiscales['tipo_comprobante'] ?? 'E32');
+                            $rncActual = old('rnc_cliente', $datosFiscales['rnc_cliente'] ?? '');
+                            $razonActual = old('razon_social', $datosFiscales['razon_social'] ?? '');
+                            $tieneHistorialFiscal = !empty($datosFiscales['tiene_historial']);
+                        @endphp
+                        <div class="mb-5 border border-gray-200 rounded-xl p-4 bg-gray-50/60">
+                            <div class="mb-3">
+                                <p class="text-sm font-semibold text-gray-800 flex items-center gap-2">
+                                    <svg class="h-4 w-4 text-blue-600 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                                    </svg>
+                                    Comprobante Fiscal (DGII)
+                                </p>
+                                <p class="text-xs text-gray-500 mt-0.5">
+                                    @if($tieneHistorialFiscal)
+                                        Datos prellenados de tu última compra. Puedes cambiarlos si lo deseas.
+                                    @else
+                                        Selecciona el tipo de comprobante para tu factura.
+                                    @endif
+                                </p>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <label class="flex items-start gap-2.5 p-3 rounded-xl border border-gray-200 bg-white cursor-pointer hover:border-blue-400 transition">
+                                    <input type="radio" name="tipo_comprobante" value="E32"
+                                        {{ $tipoComprobanteActual === 'E32' ? 'checked' : '' }}
+                                        onchange="toggleCamposFiscales()"
+                                        class="mt-0.5 h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500">
+                                    <div>
+                                        <span class="block text-sm font-semibold text-gray-800">Consumidor Final (E32)</span>
+                                        <span class="block text-[11px] text-gray-500">Compras personales (por defecto).</span>
+                                    </div>
+                                </label>
+
+                                <label class="flex items-start gap-2.5 p-3 rounded-xl border border-gray-200 bg-white cursor-pointer hover:border-blue-400 transition">
+                                    <input type="radio" name="tipo_comprobante" value="E31"
+                                        {{ $tipoComprobanteActual === 'E31' ? 'checked' : '' }}
+                                        onchange="toggleCamposFiscales()"
+                                        class="mt-0.5 h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500">
+                                    <div>
+                                        <span class="block text-sm font-semibold text-gray-800">Crédito Fiscal (E31)</span>
+                                        <span class="block text-[11px] text-gray-500">Empresas o negocios con RNC.</span>
+                                    </div>
+                                </label>
+                            </div>
+
+                            <div id="camposFiscalesE31" class="{{ $tipoComprobanteActual === 'E31' ? '' : 'hidden' }} mt-4 pt-4 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label for="rnc_cliente" class="block text-xs font-semibold text-gray-700 mb-1">
+                                        RNC o Cédula <span class="text-red-500">*</span>
+                                    </label>
+                                    <input type="text" id="rnc_cliente" name="rnc_cliente"
+                                        value="{{ $rncActual }}"
+                                        maxlength="13"
+                                        inputmode="numeric"
+                                        placeholder="9 dígitos (RNC) u 11 (Cédula)"
+                                        class="w-full bg-white border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                                    <p class="text-[11px] text-gray-400 mt-1">9 dígitos para RNC u 11 para Cédula.</p>
+                                </div>
+                                <div>
+                                    <label for="razon_social" class="block text-xs font-semibold text-gray-700 mb-1">
+                                        Razón Social <span class="text-red-500">*</span>
+                                    </label>
+                                    <input type="text" id="razon_social" name="razon_social"
+                                        value="{{ $razonActual }}"
+                                        maxlength="255"
+                                        placeholder="Ej: Inversiones Pérez SRL"
+                                        class="w-full bg-white border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="mb-4">
                             <label class="flex items-start gap-2.5 cursor-pointer select-none">
                                 <input type="checkbox" required class="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
@@ -247,34 +321,15 @@
                     @php
                         $itemsSeleccionados = $carrito->itemsIntencionCompra->filter(fn($i) => $i->es_seleccionado && $i->item !== null);
                         $subtotal           = $itemsSeleccionados->sum(fn($i) => ($i->item->valor ?? 0) * ($i->cantidad ?? 0));
-                        $totalDescuento     = $itemsSeleccionados->sum('descuento');
-                        $totalBase          = $subtotal - $totalDescuento;
+                        $totalDescuento     = $itemsSeleccionados->sum(fn($i) => \App\Services\CheckoutService::calcularDescuentoLinea($i));
+                        $totalBase          = \App\Services\CheckoutService::calcularSubtotalArticulos($itemsSeleccionados);
 
-                        // Calcular impuestos (ITBIS/ISR)
-                        $itbisConfig = \Illuminate\Support\Facades\DB::table('delivery_config')->where('clave', 'itbis')->first();
-                        $itbisPct = $itbisConfig ? (float) $itbisConfig->porcentaje : 18.00;
-                        $isrConfig = \Illuminate\Support\Facades\DB::table('delivery_config')->where('clave', 'isr')->first();
-                        $isrPct = $isrConfig ? (float) $isrConfig->porcentaje : 10.00;
+                        $desgloseImpuestos  = app(\App\Services\CheckoutService::class)->desglosarImpuestos($itemsSeleccionados);
+                        $totalImpuestos     = $desgloseImpuestos['total'];
+                        $totalFinal         = $totalBase + $totalImpuestos;
 
-                        $totalImpuestos = 0;
-                        foreach ($itemsSeleccionados as $i) {
-                            if ($i->item) {
-                                $aplicaImpuesto = (bool) ($i->item->categoria?->aplica_impuesto ?? true);
-                                if ($aplicaImpuesto) {
-                                    $netoItem = (($i->item->valor ?? 0) * $i->cantidad) - ($i->descuento ?? 0);
-                                    if ($netoItem > 0) {
-                                        $isServicio = (int) ($i->item->id_categoria_item ?? 0) === 29;
-                                        if ($isServicio) {
-                                            $totalImpuestos += $netoItem * ($isrPct / 100);
-                                        } else {
-                                            $totalImpuestos += $netoItem * ($itbisPct / 100);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        $totalImpuestos = round($totalImpuestos, 2);
-                        $totalFinal     = $totalBase + $totalImpuestos;
+                        $fmtPct = static fn(float $p): string => rtrim(rtrim(number_format($p, 2, '.', ''), '0'), '.');
+                        $etiquetaImpuesto = 'ITBIS (' . $fmtPct((float) ($desgloseImpuestos['itbis_pct'] ?? 18.00)) . '%)';
                     @endphp
 
                     <div class="space-y-4 mb-5 max-h-72 overflow-y-auto">
@@ -316,10 +371,10 @@
                         </div>
                         @endif
                         <div id="envio-dias" class="text-right text-xs text-gray-400 hidden"></div>
-                        @if($totalImpuestos > 0)
-                        <div class="flex justify-between text-sm text-gray-500">
-                            <span>Impuestos (ITBIS/ISR)</span>
-                            <span class="font-medium text-gray-700">RD$ {{ number_format($totalImpuestos, 2) }}</span>
+                        @if($totalImpuestos > 0 || $carrito->tipo !== 'servicio')
+                        <div id="fila-impuestos" class="flex justify-between text-sm text-gray-500 {{ $totalImpuestos <= 0 ? 'hidden' : '' }}">
+                            <span id="etiqueta-impuesto">{{ $etiquetaImpuesto }}</span>
+                            <span id="impuestos-monto" class="font-medium text-gray-700">RD$ {{ number_format($totalImpuestos, 2) }}</span>
                         </div>
                         @endif
                     </div>
@@ -459,6 +514,25 @@ document.addEventListener('DOMContentLoaded', function () {
 
     window.deliveryCostError = false;
 
+    function toggleCamposFiscales() {
+        const tipo = document.querySelector('input[name="tipo_comprobante"]:checked')?.value || 'E32';
+        const contenedor = document.getElementById('camposFiscalesE31');
+        const rncInput = document.getElementById('rnc_cliente');
+        const razonInput = document.getElementById('razon_social');
+        if (!contenedor) return;
+
+        if (tipo === 'E31') {
+            contenedor.classList.remove('hidden');
+            if (rncInput) rncInput.required = true;
+            if (razonInput) razonInput.required = true;
+        } else {
+            contenedor.classList.add('hidden');
+            if (rncInput) rncInput.required = false;
+            if (razonInput) razonInput.required = false;
+        }
+    }
+    document.addEventListener('DOMContentLoaded', toggleCamposFiscales);
+
     // ── Envío del form de pago (Redirección a AZUL) ────────
     document.getElementById('formPago')?.addEventListener('submit', function (e) {
         if (window.deliveryCostError) {
@@ -466,6 +540,27 @@ document.addEventListener('DOMContentLoaded', function () {
             alert('Esperando por el administrador para definir el costo de envío');
             return false;
         }
+
+        const tipoComprobante = document.querySelector('input[name="tipo_comprobante"]:checked')?.value || 'E32';
+        if (tipoComprobante === 'E31') {
+            const rncRaw = document.getElementById('rnc_cliente')?.value || '';
+            const rncLimpio = rncRaw.replace(/[^0-9]/g, '');
+            const razon = (document.getElementById('razon_social')?.value || '').trim();
+
+            if (rncLimpio.length !== 9 && rncLimpio.length !== 11) {
+                e.preventDefault();
+                alert('Para Crédito Fiscal (E31), el RNC debe tener 9 dígitos o la Cédula 11 dígitos.');
+                document.getElementById('rnc_cliente')?.focus();
+                return false;
+            }
+            if (!razon) {
+                e.preventDefault();
+                alert('Por favor ingresa la Razón Social / Nombre Comercial.');
+                document.getElementById('razon_social')?.focus();
+                return false;
+            }
+        }
+
         const btn = document.getElementById('btnPagar');
         if (btn) {
             btn.disabled = true;
@@ -494,6 +589,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const municipio = @json($municipioDefault ?? '');
         const baseTotal = {{ $totalBase }};
         const totalImpuestos = {{ $totalImpuestos }};
+        const itbisPct = {{ (float) ($desgloseImpuestos['itbis_pct'] ?? 18.00) }};
         const subtotal  = baseTotal + totalImpuestos;
         const maxPeso = {{ $maxPeso }};
         const maxAlto = {{ $maxAlto }};
@@ -501,6 +597,8 @@ document.addEventListener('DOMContentLoaded', function () {
         const maxProfundo = {{ $maxProfundo }};
         const elCosto   = document.getElementById('envio-costo');
         const elDias    = document.getElementById('envio-dias');
+        const elFilaImp = document.getElementById('fila-impuestos');
+        const elImp     = document.getElementById('impuestos-monto');
         const elTotal   = document.getElementById('total-final');
 
         function agregarDiasHabiles(desde, dias) {
@@ -539,12 +637,18 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (!elCosto) return;
                 const costo = parseFloat(d.costo_envio_total ?? 0);
                 if (d.success && costo > 0) {
+                    const itbisEnvio = parseFloat(d.itbis_envio ?? (costo * itbisPct / 100)) || 0;
+                    const impuestosConEnvio = totalImpuestos + itbisEnvio;
                     window.deliveryCostError = false;
                     document.getElementById('msg-espera-admin-delivery')?.classList.add('hidden');
                     elCosto.textContent = 'RD$ ' + costo.toLocaleString('es-DO', {minimumFractionDigits:2});
                     elCosto.className   = 'font-medium text-gray-700';
+                    if (elImp && impuestosConEnvio > 0) {
+                        elFilaImp?.classList.remove('hidden');
+                        elImp.textContent = 'RD$ ' + impuestosConEnvio.toLocaleString('es-DO', {minimumFractionDigits:2});
+                    }
                     if (elTotal) {
-                        const nuevo = baseTotal + totalImpuestos + costo;
+                        const nuevo = baseTotal + impuestosConEnvio + costo;
                         elTotal.textContent = 'RD$ ' + nuevo.toLocaleString('es-DO', {minimumFractionDigits:2});
                     }
                     if (elDias && d.dias_habiles) {
@@ -557,6 +661,10 @@ document.addEventListener('DOMContentLoaded', function () {
                     elCosto.textContent = 'No se pudo calcular el envío';
                     elCosto.className   = 'font-medium text-red-600';
                     document.getElementById('msg-espera-admin-delivery')?.classList.remove('hidden');
+                    if (elImp) {
+                        elImp.textContent = 'RD$ ' + totalImpuestos.toLocaleString('es-DO', {minimumFractionDigits:2});
+                        if (totalImpuestos <= 0) elFilaImp?.classList.add('hidden');
+                    }
                     if (elTotal) {
                         elTotal.textContent = 'RD$ ' + subtotal.toLocaleString('es-DO', {minimumFractionDigits:2});
                     }

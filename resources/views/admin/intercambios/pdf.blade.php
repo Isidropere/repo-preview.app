@@ -208,8 +208,8 @@
                 <p style="margin: 0; line-height: 1.3; font-size: 10px;">
                     Calle: {{ $dirEmisor->calle }}@if($dirEmisor->N_casa_edificio) #{{ $dirEmisor->N_casa_edificio }}@endif @if($dirEmisor->apto), Apto {{ $dirEmisor->apto }}@endif<br>
                     Sector: {{ $dirEmisor->sector ?? 'N/A' }}<br>
-                    Municipio: {{ $dirEmisor->municipio->municipio ?? $dirEmisor->id_municipio }}<br>
-                    Provincia: {{ $dirEmisor->provincia->provincia ?? $dirEmisor->id_provincia }}<br>
+                    Municipio: {{ $dirEmisor->nombre_municipio }}<br>
+                    Provincia: {{ $dirEmisor->nombre_provincia }}<br>
                     Tel. contacto: {{ $dirEmisor->telefono_contacto ?? 'N/A' }}
                 </p>
             @else
@@ -222,8 +222,8 @@
                 <p style="margin: 0; line-height: 1.3; font-size: 10px;">
                     Calle: {{ $dirReceptor->calle }}@if($dirReceptor->N_casa_edificio) #{{ $dirReceptor->N_casa_edificio }}@endif @if($dirReceptor->apto), Apto {{ $dirReceptor->apto }}@endif<br>
                     Sector: {{ $dirReceptor->sector ?? 'N/A' }}<br>
-                    Municipio: {{ $dirReceptor->municipio->municipio ?? $dirReceptor->id_municipio }}<br>
-                    Provincia: {{ $dirReceptor->provincia->provincia ?? $dirReceptor->id_provincia }}<br>
+                    Municipio: {{ $dirReceptor->nombre_municipio }}<br>
+                    Provincia: {{ $dirReceptor->nombre_provincia }}<br>
                     Tel. contacto: {{ $dirReceptor->telefono_contacto ?? 'N/A' }}
                 </p>
             @else

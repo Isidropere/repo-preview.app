@@ -26,6 +26,8 @@ class _CarritoScreenState extends State<CarritoScreen> {
   bool  _vaciando  = false;
   
   double _costoEnvio = 0.0;
+  double _impuestosEnvio = 0.0;
+  double _itbisPct = 18.0;
   String _diasEnvio = "";
   bool _calculandoEnvio = false;
 
@@ -113,24 +115,29 @@ class _CarritoScreenState extends State<CarritoScreen> {
   Future<void> _recalcularEnvio() async {
     final todosItems = (_data?['todosLosItems'] as List?) ?? [];
     final totales = _data?['totales'] as Map<String, dynamic>? ?? {};
-    final totalEstimado = double.tryParse(totales['total_estimado']?.toString() ?? '0') ?? 0.0;
+    final double itbisPct = double.tryParse(totales['itbis_pct']?.toString() ?? '18.0') ?? 18.0;
     final municipio = _data?['municipioDefault']?.toString() ?? '';
-
-    if (municipio.isEmpty || totalEstimado <= 0) {
-      setState(() { _costoEnvio = 0.0; _diasEnvio = ""; });
-      return;
-    }
 
     double maxPeso = 0;
     double maxAlto = 0;
     double maxAncho = 0;
     double maxProfundo = 0;
+    double valorFisicos = 0;
+    bool hayFisicoSeleccionado = false;
 
     for (final itemIntencion in todosItems) {
       if (itemIntencion['es_seleccionado'] == 1 || itemIntencion['es_seleccionado'] == true) {
         final item = itemIntencion['item'];
         if (item != null) {
+          final bool esServicio = item['id_categoria_item'].toString() == '29';
+          if (esServicio) continue;
+
+          hayFisicoSeleccionado = true;
           final cantidad = int.tryParse(itemIntencion['cantidad']?.toString() ?? '1') ?? 1;
+          final valor = double.tryParse(item['valor']?.toString() ?? '0') ?? 0;
+          final descuento = double.tryParse(itemIntencion['descuento']?.toString() ?? '0') ?? 0;
+          valorFisicos += ((valor - descuento) * cantidad).clamp(0.0, double.infinity);
+
           final peso = double.tryParse(item['peso_lbs']?.toString() ?? '0') ?? 0;
           final alto = double.tryParse(item['alto_cm']?.toString() ?? '0') ?? 0;
           final ancho = double.tryParse(item['ancho_cm']?.toString() ?? '0') ?? 0;
@@ -144,16 +151,31 @@ class _CarritoScreenState extends State<CarritoScreen> {
       }
     }
 
+    if (municipio.isEmpty || !hayFisicoSeleccionado || valorFisicos <= 0) {
+      setState(() {
+        _costoEnvio = 0.0;
+        _impuestosEnvio = 0.0;
+        _itbisPct = itbisPct;
+        _diasEnvio = "";
+      });
+      return;
+    }
+
     setState(() => _calculandoEnvio = true);
     try {
-      final qs = '?pueblo=${Uri.encodeComponent(municipio)}&valor_articulo=$totalEstimado&peso_lbs=$maxPeso&alto_cm=$maxAlto&ancho_cm=$maxAncho&profundo_cm=$maxProfundo';
+      final qs = '?pueblo=${Uri.encodeComponent(municipio)}&valor_articulo=$valorFisicos&peso_lbs=$maxPeso&alto_cm=$maxAlto&ancho_cm=$maxAncho&profundo_cm=$maxProfundo';
       final res = await ApiClient.get('/delivery/calcular$qs'); // It uses API prefix by default
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
         final costo = double.tryParse(d['costo_envio_total']?.toString() ?? '0') ?? 0.0;
+        final pctEnvio = double.tryParse(d['itbis_pct']?.toString() ?? '') ?? itbisPct;
+        final impEnvio = double.tryParse(d['itbis_envio']?.toString() ?? '') ??
+            double.parse((costo * (pctEnvio / 100.0)).toStringAsFixed(2));
         if (mounted) {
           setState(() {
             _costoEnvio = costo;
+            _itbisPct = pctEnvio;
+            _impuestosEnvio = impEnvio;
             if (d['dias_habiles'] != null) {
               _diasEnvio = '🚚 Entrega estimada: ~${d['dias_habiles']} días hábiles';
             } else {
@@ -163,7 +185,7 @@ class _CarritoScreenState extends State<CarritoScreen> {
         }
       }
     } catch (e) {
-      if (mounted) setState(() { _costoEnvio = 0.0; _diasEnvio = ""; });
+      if (mounted) setState(() { _costoEnvio = 0.0; _impuestosEnvio = 0.0; _diasEnvio = ""; });
     } finally {
       if (mounted) setState(() => _calculandoEnvio = false);
     }
@@ -314,12 +336,16 @@ class _CarritoScreenState extends State<CarritoScreen> {
     final itemData = item['item'] as Map? ?? {};
     final int itemId = int.tryParse(itemData['id_item'].toString()) ?? 0;
 
-    if (['aprobada', 'rechazada', 'pendiente'].contains(estadoActual)) {
+    if (['aprobada', 'rechazada', 'pendiente_aprobacion', 'pendiente'].contains(estadoActual)) {
       await showDialog(
         context: context,
         builder: (BuildContext dialogContext) => AlertDialog(
           title: const Text('Estado de tu solicitud'),
-          content: Text('La solicitud para este servicio se encuentra: ${(estadoActual ?? '').toUpperCase()}'),
+          content: Text(
+            estadoActual == 'aprobada'
+                ? 'Esta solicitud ya fue aprobada y procesada sin cobro en plataforma.'
+                : 'La solicitud para este servicio se encuentra: ${(estadoActual ?? '').toUpperCase()}',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
@@ -354,10 +380,10 @@ class _CarritoScreenState extends State<CarritoScreen> {
     final bool? confirmar = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
-        title: const Text('Solicitar aprobación'),
+        title: const Text('Solicitar servicio (sin cobro)'),
         content: Text(
-          '¿Deseas enviar la solicitud de aprobación al proveedor para la fecha: $fechaStr?\n\n'
-          'El proveedor de este servicio debe aprobar la fecha antes de realizar el pago.',
+          '¿Deseas enviar la solicitud al prestador para la fecha: $fechaStr?\n\n'
+          'No se te cobrará ningún monto en la plataforma. Al aprobarse, se descontará un derecho de publicación al prestador.',
         ),
         actions: [
           TextButton(
@@ -569,7 +595,6 @@ class _CarritoScreenState extends State<CarritoScreen> {
     
     // Para el botón de checkout (CheckoutScreen) necesitamos el objeto carrito
     final Map<String, dynamic>? carritoProducto = carritos.cast<Map<String,dynamic>?>().firstWhere((c) => c?['tipo'] == 'producto', orElse: () => null);
-    final Map<String, dynamic>? carritoServicio = carritos.cast<Map<String,dynamic>?>().firstWhere((c) => c?['tipo'] == 'servicio', orElse: () => null);
 
     // Filtrar todosLosItems en lugar de usar solo el primer carrito (para soportar múltiples vendedores)
     final List<dynamic> itemsProducto = todosLosItems.where((i) {
@@ -585,11 +610,12 @@ class _CarritoScreenState extends State<CarritoScreen> {
     final totales = _data?['totales'] ?? {};
     final double totalArticulos = double.tryParse((totales['total_articulos'] ?? 0).toString()) ?? 0.0;
     final double totalDescuento = double.tryParse((totales['total_descuento'] ?? 0).toString()) ?? 0.0;
-    final double totalImpuestos = double.tryParse((totales['total_impuestos'] ?? 0).toString()) ?? 0.0;
+    final double totalImpuestosProductos = double.tryParse((totales['total_impuestos'] ?? 0).toString()) ?? 0.0;
+    final double totalImpuestos = totalImpuestosProductos + _impuestosEnvio;
     final double totalEstimado = double.tryParse((totales['total_estimado'] ?? 0).toString()) ?? 0.0;
     final numTotalItems = (totales['total_articulos'] as num?)?.toInt() ?? 0;
     
-    // El granTotal incluye impuestos pero ahora le sumamos _costoEnvio
+    // El granTotal incluye impuestos (productos + ITBIS del envío) y _costoEnvio base
     final double granTotal = totalEstimado + totalImpuestos + _costoEnvio;
 
     // Verificar si todos están seleccionados (para servicios, solo consideramos los aprobados)
@@ -603,7 +629,6 @@ class _CarritoScreenState extends State<CarritoScreen> {
     });
     
     int totalSeleccionadosProductos = itemsProducto.where((i) => ApiClient.parseBool(i['es_seleccionado'])).length;
-    int totalSeleccionadosServicios = itemsServicio.where((i) => ApiClient.parseBool(i['es_seleccionado'])).length;
 
     return Column(children: [
       Expanded(
@@ -679,7 +704,7 @@ class _CarritoScreenState extends State<CarritoScreen> {
                       ],
                     ),
                     if (totalImpuestos > 0)
-                      Text('Impuestos: \$${totalImpuestos.toStringAsFixed(2)}', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                      Text('ITBIS (${_itbisPct.toStringAsFixed(0)}%): \$${totalImpuestos.toStringAsFixed(2)}', style: const TextStyle(color: Colors.grey, fontSize: 11)),
                     if (_costoEnvio > 0)
                       Text('Envío: \$${_costoEnvio.toStringAsFixed(2)}', style: const TextStyle(color: Colors.grey, fontSize: 11)),
                     if (_diasEnvio.isNotEmpty)
@@ -717,22 +742,18 @@ class _CarritoScreenState extends State<CarritoScreen> {
                   if (itemsProducto.isNotEmpty && itemsServicio.isNotEmpty)
                     const SizedBox(height: 8),
 
-                  // Botón Servicios
+                  // Aviso Servicios (sin cobro al solicitante)
                   if (itemsServicio.isNotEmpty)
-                    ElevatedButton(
-                      onPressed: totalSeleccionadosServicios > 0 ? () {
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => CheckoutScreen(carrito: carritoServicio!)));
-                      } : null,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: kPrimary,
-                        disabledBackgroundColor: kPrimary.withOpacity(0.5),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                        elevation: 0,
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: Colors.orange.shade200),
                       ),
-                      child: Text(
-                        totalSeleccionadosServicios > 0 ? 'Pago Servicio ($totalSeleccionadosServicios)' : 'Pago Servicio (0)', 
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)
+                      child: const Text(
+                        'Servicios: solicitud sin cobro',
+                        style: TextStyle(color: Colors.deepOrange, fontWeight: FontWeight.bold, fontSize: 11),
                       ),
                     ),
                 ],
@@ -922,12 +943,12 @@ class _CarritoScreenState extends State<CarritoScreen> {
                             Flexible(
                               child: Text(
                                 estadoSolicitud == 'pendiente_aprobacion'
-                                    ? 'Solicitud pendiente de aprobación'
+                                    ? 'Solicitud enviada (sin cobro)'
                                     : estadoSolicitud == 'aprobada'
-                                        ? 'Aprobado — puedes proceder al pago'
+                                        ? 'Aprobado / Procesado (sin cobro)'
                                         : estadoSolicitud == 'rechazada'
                                             ? 'Solicitud rechazada (pulsar para reenviar)'
-                                            : 'Marca para solicitar aprobación al proveedor',
+                                            : 'Marca para solicitar servicio (sin cobro)',
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 10,

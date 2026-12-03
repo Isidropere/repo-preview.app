@@ -93,7 +93,16 @@ class ItemController extends Controller
                 'presentacion.required' => 'Rellene la descripción de su producto o servicio, que se encuentra en la sección de Especificar Dimensiones.',
             ];
 
+            $fiscalRules = \App\Services\CheckoutService::reglasValidacionFiscal();
+            $rules = array_merge($rules, $fiscalRules['rules']);
+            $messages = array_merge($messages, $fiscalRules['messages']);
+
             $validatedData = $request->validate($rules, $messages);
+            $datosFiscales = \App\Services\CheckoutService::normalizarDatosFiscales(
+                $request->input('tipo_comprobante', 'E32'),
+                $request->input('rnc_cliente'),
+                $request->input('razon_social')
+            );
 
             // MANTENIENDO TU LOG DE VALIDACIí“N
             Log::debug('Datos validados correctamente', $validatedData);
@@ -119,13 +128,15 @@ class ItemController extends Controller
                 'tiene_video' => false,
             ];
 
-            // Interceptar categoría 29: procesar pago via redirección a AZUL
+            // Interceptar categoría 29: procesar pago (subtotal + ITBIS) via redirección a AZUL
             $esCategoria29 = (int) $validatedData['id_categoria_item'] === 29;
             $tipoTransConPago = in_array((int) $validatedData['tipo_trans'], [1, 2, 3]);
+            $desgloseTalento = null;
             if ($esCategoria29 && $tipoTransConPago) {
                 $config = ConfigTarifaCategoria29::vigente();
                 $cantidadServicios = (int) ($validatedData['cantidad'] ?? 1);
-                $monto = (float) $config->monto_registro * $cantidadServicios;
+                $desgloseTalento = $config->calcularDesglosePublicacion($cantidadServicios);
+                $monto = $desgloseTalento['total'];
 
                 if ($monto > 0) {
                     $itemData['estatus'] = 0; // Inactivo hasta recibir confirmación de pago
@@ -196,8 +207,10 @@ class ItemController extends Controller
             \Illuminate\Support\Facades\Cache::forget('home_intercambio');
             \Illuminate\Support\Facades\Cache::forget('home_venta');
 
-            // Si es categoría 29 y requiere pago, redirigir al flujo de pago
+            // Si es categoría 29 y requiere pago, persistir datos fiscales y redirigir al flujo de pago
             if ($esCategoria29 && $tipoTransConPago && isset($monto) && $monto > 0) {
+                \App\Models\PagoRegistroTalento::guardarBorradorFiscalItem($item->id_item, (int) auth()->id(), $datosFiscales);
+
                 if ($request->wantsJson()) {
                     return response()->json([
                         'success' => true,
@@ -329,7 +342,16 @@ class ItemController extends Controller
                 'cantidad.numeric' => 'La cantidad debe ser un níºmero válido',
             ];
 
+            $fiscalRules = \App\Services\CheckoutService::reglasValidacionFiscal();
+            $rules = array_merge($rules, $fiscalRules['rules']);
+            $messages = array_merge($messages, $fiscalRules['messages']);
+
             $validatedData = $request->validate($rules, $messages);
+            $datosFiscales = \App\Services\CheckoutService::normalizarDatosFiscales(
+                $request->input('tipo_comprobante', 'E32'),
+                $request->input('rnc_cliente'),
+                $request->input('razon_social')
+            );
 
             // Validar que la suma de stock de colores no supere la cantidad total
             if ($request->has('colors')) {
@@ -1284,7 +1306,12 @@ class ItemController extends Controller
             }
 
             $direccionesCount = \App\Models\Direcciones::where('id_user', auth()->id())->count();
-            return view('talentos.agregar-talentos', compact('categorias', 'direccionesCount'));
+            $datosFiscales = \App\Models\PagoCompra::ultimosDatosFiscalesUsuario(auth()->id());
+            $tasasImpuestos = \App\Services\CheckoutService::obtenerTasasImpuestos();
+            $itbisPct = (float) ($tasasImpuestos['itbis'] ?? 18.00);
+            $montoRegistro = (float) ConfigTarifaCategoria29::vigente()->monto_registro;
+
+            return view('talentos.agregar-talentos', compact('categorias', 'direccionesCount', 'datosFiscales', 'itbisPct', 'montoRegistro'));
 
         } catch (Throwable $e) {
             \Log::error('Error en create talento: ' . $e->getMessage());
@@ -1527,7 +1554,12 @@ class ItemController extends Controller
                 ->orderByDesc('fecha')
                 ->paginate(10);
 
-            return view('talentos.admin-talento', compact('items'));
+            $datosFiscales = \App\Models\PagoCompra::ultimosDatosFiscalesUsuario(auth()->id());
+            $tasasImpuestos = \App\Services\CheckoutService::obtenerTasasImpuestos();
+            $itbisPct = (float) ($tasasImpuestos['itbis'] ?? 18.00);
+            $tarifaPublicacion = (float) ConfigTarifaCategoria29::vigente()->monto_registro;
+
+            return view('talentos.admin-talento', compact('items', 'datosFiscales', 'itbisPct', 'tarifaPublicacion'));
         } catch (Throwable $e) {
             $this->logError($e, [
                 'method' => 'userItemstalento',

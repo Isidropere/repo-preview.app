@@ -144,8 +144,15 @@ class CarritoService
             ['id_user' => $userId, 'tipo' => $tipoCarrito]
         );
 
-        // Validar stock disponible (excepto para servicios que no tienen inventario)
-        if ($tipoCarrito !== 'servicio') {
+        // Validar disponibilidad del artículo o servicio
+        if ($tipoCarrito === 'servicio') {
+            if ((int) ($itemBase->estatus ?? 0) !== 1) {
+                return ['success' => false, 'message' => 'Este servicio ya no está disponible en publicaciones activas.'];
+            }
+            if ($itemBase->inventarios && (int) $itemBase->inventarios->cantidad <= 0) {
+                return ['success' => false, 'message' => 'Este servicio ya no tiene cupos de publicación disponibles.'];
+            }
+        } else {
             // Si tiene color, validar stock por color
             if ($idColor) {
                 $colorPivot = $itemBase->colors()->where('colors.id_color', $idColor)->first();
@@ -249,9 +256,9 @@ class CarritoService
             fn($item) => ($item->item->valor ?? 0) * ($item->cantidad ?? 0)
         );
         $descuento = $carrito->itemsIntencionCompra->sum(
-            fn($item) => ($item->descuento ?? 0) * ($item->cantidad ?? 0)
+            fn($item) => CheckoutService::calcularDescuentoLinea($item)
         );
-        $total = round($subtotal - $descuento, 2);
+        $total = CheckoutService::calcularSubtotalArticulos($carrito->itemsIntencionCompra);
 
         return [
             'success' => true,
@@ -321,7 +328,7 @@ class CarritoService
 
         // Recalcular totales con items de TODOS los carritos
         $todosLosItems = ItemIntencionCompra::whereIn('id_carrito', $carritos)
-            ->with('item')
+            ->with('item.categoria')
             ->get();
 
         $totales = $this->calcularTotales($todosLosItems);
@@ -335,52 +342,34 @@ class CarritoService
 
     private function calcularTotales($items): array
     {
-        $seleccionados = $items->where('es_seleccionado', true);
+        // Servicios en categoría 29 se solicitan sin cobro en plataforma
+        $seleccionados = $items->filter(
+            fn($i) => $i->es_seleccionado && (int) ($i->item?->id_categoria_item ?? 0) !== 29
+        );
 
-        $totalArticulos = 0;
-        $totalDescuento = 0;
-        $totalImpuestos = 0;
-
-        // Cargar tasas de la BD
-        $itbisConfig = \Illuminate\Support\Facades\DB::table('delivery_config')->where('clave', 'itbis')->first();
-        $itbisPct = $itbisConfig ? (float) $itbisConfig->porcentaje : 18.00;
-
-        $isrConfig = \Illuminate\Support\Facades\DB::table('delivery_config')->where('clave', 'isr')->first();
-        $isrPct = $isrConfig ? (float) $isrConfig->porcentaje : 10.00;
+        $totalArticulos = 0.0;
+        $totalDescuento = 0.0;
 
         foreach ($seleccionados as $i) {
-            $valorUnitario = $i->item->valor ?? 0;
-            $cantidad = $i->cantidad ?? 0;
-            $descuentoUnitario = $i->descuento ?? 0;
+            $valorUnitario = (float) ($i->item->valor ?? 0);
+            $cantidad = max(0, (int) ($i->cantidad ?? 0));
 
-            $subtotalItem = $valorUnitario * $cantidad;
-            $descuentoItem = $descuentoUnitario * $cantidad;
-            $netoItem = $subtotalItem - $descuentoItem;
-
-            $totalArticulos += $subtotalItem;
-            $totalDescuento += $descuentoItem;
-
-            // Calcular impuestos si aplica la categoría
-            $aplicaImpuesto = (bool) ($i->item?->categoria?->aplica_impuesto ?? true);
-            if ($aplicaImpuesto && $netoItem > 0) {
-                $isServicio = (int) ($i->item?->id_categoria_item ?? 0) === 29;
-                if ($isServicio) {
-                    // Impuesto sobre la Renta (retención) para servicios
-                    $totalImpuestos += $netoItem * ($isrPct / 100);
-                } else {
-                    // ITBIS para productos
-                    $totalImpuestos += $netoItem * ($itbisPct / 100);
-                }
-            }
+            $totalArticulos += $valorUnitario * $cantidad;
+            $totalDescuento += CheckoutService::calcularDescuentoLinea($i);
         }
 
-        $totalEstimado = $totalArticulos - $totalDescuento;
+        $checkoutService = app(CheckoutService::class);
+        $desgloseImpuestos = $checkoutService->desglosarImpuestos($seleccionados);
+        $totalImpuestos = $desgloseImpuestos['total'];
+        $totalEstimado = CheckoutService::calcularSubtotalArticulos($seleccionados);
 
         return [
             'total_articulos' => round($totalArticulos, 2),
             'total_descuento' => round($totalDescuento, 2),
             'total_impuestos' => round($totalImpuestos, 2),
             'total_estimado'  => round($totalEstimado, 2),
+            'itbis_pct'       => $desgloseImpuestos['itbis_pct'],
+            'isr_pct'         => $desgloseImpuestos['isr_pct'],
         ];
     }
 }

@@ -242,8 +242,12 @@
                                                 </div>
                                                 <div class="border-l border-r border-gray-200 px-4">
                                                     <p class="mb-1"><strong>Distancia:</strong> {{ $sol->distancia_km ?? '0' }} km</p>
+                                                    @if(!is_null($sol->subtotal_estimado) && (float)$sol->impuestos_estimados > 0)
+                                                        <p class="text-xs text-gray-500 mt-1">Subtotal: RD$ {{ number_format($sol->subtotal_estimado, 2) }}</p>
+                                                        <p class="text-xs text-gray-500">ITBIS ({{ number_format($sol->itbis_pct ?? 18, 0) }}%): RD$ {{ number_format($sol->impuestos_estimados, 2) }}</p>
+                                                    @endif
                                                     <p class="text-lg font-black text-green-700 mt-2">RD$ {{ number_format($sol->precio_estimado_total ?? 0, 2) }}</p>
-                                                    <p class="text-[10px] text-gray-400">Total Estimado</p>
+                                                    <p class="text-[10px] text-gray-400">Total Estimado {{ (!is_null($sol->impuestos_estimados) && (float)$sol->impuestos_estimados > 0) ? '(con ITBIS)' : '' }}</p>
                                                 </div>
                                                 <div>
                                                     <p><strong>Descripción de Carga Libre:</strong></p>

@@ -159,6 +159,23 @@ class AuthService {
     }
   }
 
+  static Future<Map<String, dynamic>> loginWithApple(Map<String, dynamic> appleData) async {
+    try {
+      final res = await ApiClient.post('/auth/apple', appleData);
+      final body = jsonDecode(res.body);
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        await ApiClient.saveToken(body['token']);
+        await ApiClient.saveUser(body['user']);
+        _cachedUser   = body['user'];
+        _userCachedAt = DateTime.now();
+        return {'success': true, 'user': body['user']};
+      }
+      return {'success': false, 'message': body['message'] ?? 'Error al iniciar sesión con Apple'};
+    } catch (e) {
+      return {'success': false, 'message': 'No se pudo conectar al servidor.'};
+    }
+  }
+
   static Future<Map<String, dynamic>> verificarAdultos(String email, String password) async {
     try {
       final res = await ApiClient.post('/auth/adultos/verificar', {

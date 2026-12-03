@@ -289,11 +289,19 @@
                 @if($montoEnvio === 'MISSING_DELIVERY_TARIFF')
                     <p class="text-xs mb-3" style="color:#b45309;">El sistema espera por una definición para el cálculo de Análisis de costos de envío. No se puede realizar el pago hasta que el administrador configure la tarifa.</p>
                 @endif
-                <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.25rem;">
+                @php
+                    $desgloseEnvio = $desgloseEnvioPorNeg[$neg->id_negociacion] ?? null;
+                @endphp
+                <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.25rem;flex-wrap:wrap;">
                     <p class="text-xs" style="color:{{ $montoEnvio === 'MISSING_DELIVERY_TARIFF' ? '#b45309' : '#9a3412' }};margin:0;">
                         Monto a pagar: 
                         <span id="monto-envio-{{ $neg->id_negociacion }}" style="font-weight:800;{{ $montoEnvio === 'MISSING_DELIVERY_TARIFF' ? 'color:#e11d48;' : '' }}">
                             {{ $montoEnvio === 'MISSING_DELIVERY_TARIFF' ? 'No se pudo calcular el envío' : 'RD$ ' . number_format($montoEnvio, 2) }}
+                        </span>
+                        <span id="desglose-envio-{{ $neg->id_negociacion }}" style="font-weight:500;color:#c2410c;">
+                            @if(is_array($desgloseEnvio) && ($desgloseEnvio['itbis'] ?? 0) > 0)
+                                (Envío RD$ {{ number_format($desgloseEnvio['base'], 2) }} + ITBIS {{ number_format($desgloseEnvio['itbis_pct'], 0) }}% RD$ {{ number_format($desgloseEnvio['itbis'], 2) }})
+                            @endif
                         </span>
                     </p>
                     <button type="button" onclick="recalcularEnvio({{ $neg->id_negociacion }})"
@@ -382,8 +390,17 @@
                                 💳 Esperando por el administrador para el costo de envío
                             </button>
                         @else
-                            <div style="display:flex;align-items:center;gap:0.5rem;margin-top:0.5rem;">
-                                <p class="text-xs" style="color:#9a3412;margin:0;">Costo de envío: <span id="monto-envio-{{ $neg->id_negociacion }}" style="font-weight:800;">RD$ {{ number_format($montoEnvio, 2) }}</span></p>
+                            @php
+                                $desgloseEnvio = $desgloseEnvioPorNeg[$neg->id_negociacion] ?? null;
+                            @endphp
+                            <div style="display:flex;align-items:center;gap:0.5rem;margin-top:0.5rem;flex-wrap:wrap;">
+                                <p class="text-xs" style="color:#9a3412;margin:0;">Costo de envío: <span id="monto-envio-{{ $neg->id_negociacion }}" style="font-weight:800;">RD$ {{ number_format($montoEnvio, 2) }}</span>
+                                    <span id="desglose-envio-{{ $neg->id_negociacion }}" style="font-weight:500;color:#c2410c;">
+                                        @if(is_array($desgloseEnvio) && ($desgloseEnvio['itbis'] ?? 0) > 0)
+                                            (Envío RD$ {{ number_format($desgloseEnvio['base'], 2) }} + ITBIS {{ number_format($desgloseEnvio['itbis_pct'], 0) }}% RD$ {{ number_format($desgloseEnvio['itbis'], 2) }})
+                                        @endif
+                                    </span>
+                                </p>
                                 <button type="button" onclick="recalcularEnvio({{ $neg->id_negociacion }})"
                                         style="background:none;border:1px solid #fed7aa;border-radius:4px;padding:1px 6px;font-size:0.7rem;color:#c2410c;cursor:pointer;">🔄</button>
                             </div>

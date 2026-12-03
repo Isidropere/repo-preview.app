@@ -21,10 +21,14 @@ function btnCopiar(string $id, string $label = ''): string {
 @endphp
 
 @section('content')
+@php
+    $esSoloContable = auth()->user()->isContableUser() && !auth()->user()->isAdmin && !auth()->user()->isSuperAdmin;
+    $backVentasUrl = $esSoloContable ? route('admin.erp.historial') : route('admin.index', ['tab' => 'ventas']);
+@endphp
 <div class="min-h-screen bg-gray-50 py-8">
 <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
 
-@include('components.btn-volver', ['backUrl' => route('admin.index', ['tab' => 'ventas'])])
+@include('components.btn-volver', ['backUrl' => $backVentasUrl])
 
     {{-- Spinner --}}
     <div id="pageLoader" class="flex flex-col items-center justify-center py-16 gap-3">
@@ -39,18 +43,24 @@ function btnCopiar(string $id, string $label = ''): string {
 
         {{-- Volver --}}
         <div class="mb-5">
-            <a href="{{ route('admin.index', ['tab' => 'ventas']) }}"
+            <a href="{{ $backVentasUrl }}"
                class="inline-flex items-center gap-2 text-sm text-gray-500 hover:text-gray-800 transition-colors">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
                 </svg>
-                Volver a ventas
+                {{ $esSoloContable ? 'Volver al historial ERP' : 'Volver a ventas' }}
             </a>
         </div>
 
         @if(session('success'))
         <div class="mb-4 bg-green-50 border border-green-200 text-green-800 rounded-xl px-4 py-3 text-sm">
             {{ session('success') }}
+        </div>
+        @endif
+
+        @if(session('error'))
+        <div class="mb-4 bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-3 text-sm">
+            {{ session('error') }}
         </div>
         @endif
 
@@ -81,8 +91,8 @@ function btnCopiar(string $id, string $label = ''): string {
                 $txtOrden .= $d->apto            ? ", Apto {$d->apto}"       : '';
                 $txtOrden .= "\n";
                 $txtOrden .= $d->sector    ? "Sector: {$d->sector}\n"    : '';
-                $txtOrden .= $d->municipio ? "Municipio: " . ($d->municipio->municipio ?? $d->id_municipio) . "\n" : '';
-                $txtOrden .= $d->provincia ? "Provincia: " . ($d->provincia->provincia ?? $d->id_provincia) . "\n" : '';
+                $txtOrden .= $d->nombre_municipio !== 'N/A' ? "Municipio: {$d->nombre_municipio}\n" : '';
+                $txtOrden .= $d->nombre_provincia !== 'N/A' ? "Provincia: {$d->nombre_provincia}\n" : '';
                 $txtOrden .= $d->telefono_contacto ? "Tel. contacto: {$d->telefono_contacto}\n" : '';
             }
 
@@ -209,7 +219,7 @@ function btnCopiar(string $id, string $label = ''): string {
                                     &bull; Descuento: RD$ {{ number_format($pi->descuento, 2) }}
                                     @endif
                                 </p>
-                                @if($pi->id_item)
+                                @if($pi->item)
                                 <a href="{{ route('producto.detalle', $pi->item->slug) }}" target="_blank"
                                    class="text-xs text-primary hover:underline mt-0.5 inline-block">Ver artículo →</a>
                                 @endif
@@ -398,7 +408,8 @@ function btnCopiar(string $id, string $label = ''): string {
                         $primerItem = $venta->pagoItems->first();
                         $dirRec = null;
                         if ($primerItem && $primerItem->item && $primerItem->item->usuario) {
-                            $dirRec = $primerItem->item->usuario->direcciones->first();
+                            $dirRec = $primerItem->item->usuario->direcciones->firstWhere('es_predeterminada', 1)
+                                ?? $primerItem->item->usuario->direcciones->first();
                         }
                     @endphp
 
@@ -419,11 +430,11 @@ function btnCopiar(string $id, string $label = ''): string {
                                     </div>
                                     <div>
                                         <dt class="text-xs text-gray-400 uppercase tracking-wide">Municipio</dt>
-                                        <dd class="font-medium text-gray-700">{{ $dirRec->municipio->municipio ?? $dirRec->id_municipio ?? 'N/A' }}</dd>
+                                        <dd class="font-medium text-gray-700">{{ $dirRec->nombre_municipio }}</dd>
                                     </div>
                                     <div>
                                         <dt class="text-xs text-gray-400 uppercase tracking-wide">Provincia</dt>
-                                        <dd class="font-medium text-gray-700">{{ $dirRec->provincia->provincia ?? $dirRec->id_provincia ?? 'N/A' }}</dd>
+                                        <dd class="font-medium text-gray-700">{{ $dirRec->nombre_provincia }}</dd>
                                     </div>
                                 </div>
                             </dl>
@@ -449,11 +460,11 @@ function btnCopiar(string $id, string $label = ''): string {
                                     </div>
                                     <div>
                                         <dt class="text-xs text-gray-400 uppercase tracking-wide">Municipio</dt>
-                                        <dd class="font-medium text-gray-700">{{ $dir->municipio->municipio ?? $dir->id_municipio }}</dd>
+                                        <dd class="font-medium text-gray-700">{{ $dir->nombre_municipio }}</dd>
                                     </div>
                                     <div>
                                         <dt class="text-xs text-gray-400 uppercase tracking-wide">Provincia</dt>
-                                        <dd class="font-medium text-gray-700">{{ $dir->provincia->provincia ?? $dir->id_provincia }}</dd>
+                                        <dd class="font-medium text-gray-700">{{ $dir->nombre_provincia }}</dd>
                                     </div>
                                     @if($dir->telefono_contacto)
                                     <div>
@@ -475,6 +486,7 @@ function btnCopiar(string $id, string $label = ''): string {
             {{-- ═══ COLUMNA DERECHA ═══ --}}
             <div class="space-y-5">
 
+                @if(!$esSoloContable)
                 {{-- Actualizar estado --}}
                 <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
                     <h2 class="font-semibold text-gray-800 mb-4">Actualizar estado</h2>
@@ -513,7 +525,12 @@ function btnCopiar(string $id, string $label = ''): string {
                         </div>
                     </form>
                 </div>
+                @endif
 
+                {{-- Comprobante Fiscal (DGII) --}}
+                @include('admin.partials.card-comprobante-fiscal', ['orden' => $venta])
+
+                @if(!$esSoloContable)
                 {{-- Enviar tracking --}}
                 <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
                     <div class="flex items-center justify-between mb-4">
@@ -558,6 +575,7 @@ function btnCopiar(string $id, string $label = ''): string {
                     </button>
                     @endif
                 </div>
+                @endif
 
                 {{-- Timeline de trazabilidad --}}
                 <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">

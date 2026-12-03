@@ -44,6 +44,11 @@ class PagoCompra extends Model
         'estatus',
         'id_tarjeta',
         'autorizacion_pago',
+        'tipo_comprobante',  // E32 (Consumidor Final) o E31 (Crédito Fiscal)
+        'rnc_cliente',       // RNC (9 dígitos) o Cédula (11 dígitos)
+        'razon_social',      // Razón Social / Nombre comercial registrado en DGII
+        'ncf',               // e-NCF generado en DGII (ej: E310000000001)
+        'ncf_emitido_at',    // Fecha y hora de registro del e-NCF
         'id_proveedor_pago',
         'transaction_id',    // pnRef (CardNet) o pi_xxx (Stripe) — para anulaciones/reembolsos
         'total',             // Monto total al momento del pago
@@ -65,10 +70,134 @@ class PagoCompra extends Model
 
     protected $casts = [
         'fecha' => 'datetime',
+        'ncf_emitido_at' => 'datetime',
         'total' => 'decimal:2',
         'impuestos' => 'decimal:2',
         'costo_envio' => 'decimal:2',
     ];
+
+    /**
+     * Etiqueta legible del tipo de comprobante fiscal DGII.
+     */
+    public function getTipoComprobanteLabelAttribute(): string
+    {
+        return match ($this->tipo_comprobante) {
+            'E31' => 'Crédito Fiscal (E31)',
+            default => 'Consumidor Final (E32)',
+        };
+    }
+
+    /**
+     * Analiza las categorías de la orden para determinar si aplica ITBIS, ISR o ambos.
+     *
+     * @return array{tiene_productos: bool, tiene_servicios: bool, solo_servicios: bool, etiqueta: string}
+     */
+    public function desglosarTipoImpuesto(?array $tasas = null): array
+    {
+        $tasas = $tasas ?? \App\Services\CheckoutService::obtenerTasasImpuestos();
+        $pagoItems = $this->pagoItems;
+
+        $tieneServicios = false;
+        $tieneProductos = false;
+
+        if ($pagoItems && $pagoItems->isNotEmpty()) {
+            foreach ($pagoItems as $pi) {
+                $catId = (int) ($pi->item?->id_categoria_item ?? 0);
+                if ($catId === 29) {
+                    $tieneServicios = true;
+                } elseif ($catId > 0 || $this->carrito?->tipo !== 'servicio') {
+                    $tieneProductos = true;
+                }
+            }
+        }
+
+        if (!$tieneServicios && !$tieneProductos) {
+            if ($this->carrito?->tipo === 'servicio') {
+                $tieneServicios = true;
+            } else {
+                $tieneProductos = true;
+            }
+        }
+
+        // El envío físico de la plataforma grava ITBIS (18%)
+        $tieneEnvio = (float) ($this->costo_envio ?? 0) > 0;
+        $tieneItbis = $tieneProductos || $tieneEnvio;
+
+        $soloServicios = $tieneServicios && !$tieneItbis;
+        $fmt = static fn(float $pct): string => rtrim(rtrim(number_format($pct, 2, '.', ''), '0'), '.');
+        $etiqueta = 'ITBIS (' . $fmt((float) ($tasas['itbis'] ?? 18.00)) . '%)';
+
+        return [
+            'tiene_productos' => $tieneItbis || $tieneServicios,
+            'tiene_servicios' => $tieneServicios,
+            'solo_servicios'  => $soloServicios,
+            'etiqueta'        => $etiqueta,
+        ];
+    }
+
+    /**
+     * Etiqueta dinámica del impuesto aplicado (ITBIS).
+     */
+    public function getEtiquetaImpuestoAttribute(): string
+    {
+        return $this->desglosarTipoImpuesto()['etiqueta'];
+    }
+
+    /**
+     * Indica si la orden corresponde únicamente a servicios (categoría 29).
+     */
+    public function esSoloServicios(): bool
+    {
+        return $this->desglosarTipoImpuesto()['solo_servicios'];
+    }
+
+    /**
+     * Obtiene los últimos datos fiscales (FE) registrados por el usuario en sus compras o registros de talento completados.
+     */
+    public static function ultimosDatosFiscalesUsuario(int $userId): array
+    {
+        $estadosCompletados = ['aprobado', 'enviado', 'entregado'];
+
+        $ultimaCompra = self::whereHas('carrito', fn($q) => $q->where('id_user', $userId))
+            ->whereIn('estatus', $estadosCompletados)
+            ->orderByDesc('fecha')
+            ->first();
+
+        $ultimaConRnc = self::whereHas('carrito', fn($q) => $q->where('id_user', $userId))
+            ->whereIn('estatus', $estadosCompletados)
+            ->where('tipo_comprobante', 'E31')
+            ->whereNotNull('rnc_cliente')
+            ->orderByDesc('fecha')
+            ->first();
+
+        if ($ultimaCompra) {
+            return [
+                'tipo_comprobante' => $ultimaCompra->tipo_comprobante ?? 'E32',
+                'rnc_cliente'      => $ultimaCompra->rnc_cliente ?: ($ultimaConRnc?->rnc_cliente ?? ''),
+                'razon_social'     => $ultimaCompra->razon_social ?: ($ultimaConRnc?->razon_social ?? ''),
+                'tiene_historial'  => true,
+            ];
+        }
+
+        $ultimoTalento = PagoRegistroTalento::where('id_user', $userId)
+            ->where('estatus', 'aprobado')
+            ->orderByDesc('created_at')
+            ->first();
+
+        $talentoConRnc = PagoRegistroTalento::where('id_user', $userId)
+            ->where('estatus', 'aprobado')
+            ->where('tipo_comprobante', 'E31')
+            ->whereNotNull('rnc_cliente')
+            ->orderByDesc('created_at')
+            ->first();
+
+        return [
+            'tipo_comprobante' => $ultimoTalento?->tipo_comprobante ?? 'E32',
+            'rnc_cliente'      => $ultimoTalento?->rnc_cliente ?: ($talentoConRnc?->rnc_cliente ?? ''),
+            'razon_social'     => $ultimoTalento?->razon_social ?: ($talentoConRnc?->razon_social ?? ''),
+            'tiene_historial'  => (bool) $ultimoTalento,
+        ];
+    }
 
     /**
      * Obtiene la respuesta de Azul desde los logs de pago.

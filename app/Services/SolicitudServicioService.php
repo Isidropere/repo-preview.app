@@ -4,9 +4,12 @@ namespace App\Services;
 
 use App\Events\NuevaNotificacion;
 use App\Models\Carrito;
+use App\Models\Inventario;
+use App\Models\Item;
 use App\Models\ItemIntencionCompra;
 use App\Models\Message;
 use App\Models\SolicitudServicio;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -36,14 +39,12 @@ class SolicitudServicioService
             // Verificar si ya existe solicitud pendiente para este comprador+item
             $existe = SolicitudServicio::where('id_comprador', $compradorId)
                 ->where('id_item', $item->id_item)
-                ->whereIn('estado', ['pendiente_aprobacion', 'aprobada'])
+                ->where('estado', 'pendiente_aprobacion')
                 ->exists();
 
             if ($existe) {
                 continue;
             }
-
-            $monto = ($item->valor * $itemIntencion->cantidad) - ($itemIntencion->descuento ?? 0);
 
             SolicitudServicio::create([
                 'id_comprador'   => $compradorId,
@@ -51,7 +52,7 @@ class SolicitudServicioService
                 'id_item'        => $item->id_item,
                 'id_carrito'     => $carrito->id_carrito,
                 'cantidad'       => $itemIntencion->cantidad,
-                'monto_total'    => round($monto, 2),
+                'monto_total'    => 0.00, // No se cobra monto al solicitante
                 'estado'         => 'pendiente_aprobacion',
                 'fecha_creacion' => now(),
                 'fecha_servicio' => $itemIntencion->fecha_servicio,
@@ -62,7 +63,7 @@ class SolicitudServicioService
             // Notificar al proveedor
             $this->notificar(
                 $item->id_user,
-                "[Servicio] Nueva solicitud de servicio para \"{$item->item}\". Revisa en Mis Ventas de Talentos."
+                "[Servicio] Nueva solicitud para \"{$item->item}\" (sin cobro en plataforma). Revisa en Mis Ventas de Talentos para aprobar y descontar un derecho de publicación."
             );
         }
 
@@ -72,7 +73,7 @@ class SolicitudServicioService
 
         return [
             'success' => true,
-            'message' => "Solicitud enviada. El proveedor debe aprobarla antes de que puedas pagar. ({$creadas} solicitud(es) creada(s))",
+            'message' => "Solicitud enviada sin costo en plataforma. El prestador debe aprobarla en Mis Ventas de Talentos. ({$creadas} solicitud(es) creada(s))",
         ];
     }
 
@@ -95,18 +96,80 @@ class SolicitudServicioService
             return ['success' => false, 'message' => 'Esta solicitud ya fue procesada.'];
         }
 
-        $solicitud->update([
-            'estado' => 'aprobada',
-            'fecha_actualizacion' => now(),
-        ]);
+        $resultado = DB::transaction(function () use ($solicitud) {
+            $solLocked = SolicitudServicio::where('id_solicitud', $solicitud->id_solicitud)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$solLocked || $solLocked->estado !== 'pendiente_aprobacion') {
+                return ['success' => false, 'message' => 'Esta solicitud ya fue procesada.'];
+            }
+
+            $item = Item::where('id_item', $solLocked->id_item)->lockForUpdate()->first();
+            $inventario = Inventario::where('id_item', $solLocked->id_item)->lockForUpdate()->first();
+
+            $nuevaCantidad = null;
+            if ($inventario) {
+                if ((int) $inventario->cantidad <= 0) {
+                    if ($item && (int) $item->estatus !== 0) {
+                        $item->update(['estatus' => 0]);
+                    }
+                    return ['success' => false, 'message' => 'Este servicio ya no tiene publicaciones disponibles restantes.'];
+                }
+
+                $nuevaCantidad = max(0, (int) $inventario->cantidad - 1);
+                $inventario->update(['cantidad' => $nuevaCantidad]);
+
+                if ($nuevaCantidad <= 0 && $item) {
+                    $item->update(['estatus' => 0]);
+                }
+            } elseif ($item) {
+                // Sin inventario múltiple: al procesarse se desactiva la publicación única
+                $nuevaCantidad = 0;
+                $item->update(['estatus' => 0]);
+            }
+
+            $solLocked->update([
+                'estado'              => 'aprobada',
+                'fecha_actualizacion' => now(),
+            ]);
+
+            // Limpiar el item del carrito 'servicio' del solicitante ya que no hay cobro en plataforma
+            if ($solLocked->id_carrito) {
+                ItemIntencionCompra::where('id_carrito', $solLocked->id_carrito)
+                    ->where('id_item', $solLocked->id_item)
+                    ->delete();
+            }
+
+            return [
+                'success'        => true,
+                'nueva_cantidad' => $nuevaCantidad,
+            ];
+        });
+
+        if (!$resultado['success']) {
+            return $resultado;
+        }
+
+        Cache::forget('home_intercambio');
+        Cache::forget('home_venta');
 
         $itemNombre = $solicitud->item?->item ?? 'servicio';
         $this->notificar(
             $solicitud->id_comprador,
-            "[Servicio] Tu solicitud para \"{$itemNombre}\" fue aprobada. Ya puedes proceder al pago."
+            "[Servicio] Tu solicitud para \"{$itemNombre}\" fue aprobada por el prestador (sin cobro en plataforma)."
         );
 
-        return ['success' => true, 'message' => 'Solicitud aprobada correctamente.'];
+        $restantes = $resultado['nueva_cantidad'];
+        $msgProveedor = ($restantes !== null && $restantes <= 0)
+            ? 'Solicitud aprobada. Se consumió tu último derecho y la publicación fue desactivada.'
+            : "Solicitud aprobada. Se descontó 1 derecho de publicación (disponibles: {$restantes}).";
+
+        return [
+            'success'        => true,
+            'message'        => $msgProveedor,
+            'nueva_cantidad' => $restantes,
+        ];
     }
 
     /**

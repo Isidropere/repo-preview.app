@@ -127,6 +127,10 @@ class AdminComprasService
             if ($buscar) {
                 $query->where(fn($q) => $q
                     ->where('id_pago_compra', 'like', "%$buscar%")
+                    ->orWhere('rnc_cliente', 'like', "%$buscar%")
+                    ->orWhere('razon_social', 'like', "%$buscar%")
+                    ->orWhere('ncf', 'like', "%$buscar%")
+                    ->orWhere('autorizacion_pago', 'like', "%$buscar%")
                     ->orWhereHas('carrito.usuario', fn($q2) => $q2
                         ->where('nombres', 'like', "%$buscar%")
                         ->orWhere('email', 'like', "%$buscar%")));
@@ -157,6 +161,10 @@ class AdminComprasService
             if ($buscar) {
                 $query->where(fn($q) => $q
                     ->where('id_pago_compra', 'like', "%$buscar%")
+                    ->orWhere('rnc_cliente', 'like', "%$buscar%")
+                    ->orWhere('razon_social', 'like', "%$buscar%")
+                    ->orWhere('ncf', 'like', "%$buscar%")
+                    ->orWhere('autorizacion_pago', 'like', "%$buscar%")
                     ->orWhereHas('carrito.usuario', fn($q2) => $q2
                         ->where('nombres', 'like', "%$buscar%")
                         ->orWhere('email', 'like', "%$buscar%"))

@@ -3,11 +3,16 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Mail\FacturaFiscalMail;
+use App\Models\CompraTrazabilidad;
 use App\Models\Negociacion;
 use App\Models\PagoCompra;
 use App\Events\NuevaNotificacion;
 use App\Services\AdminComprasService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use App\Models\Provincia;
 use Barryvdh\DomPDF\Facade\Pdf;
 
@@ -96,8 +101,19 @@ class AdminComprasController extends Controller
 
     public function showCompra($id)
     {
+        if (str_starts_with((string) $id, 'TAL-')) {
+            $talento = \App\Models\PagoRegistroTalento::findFromVirtualOrderId((string) $id);
+            abort_if(!$talento, 404, 'Registro de talento no encontrado.');
+            $compra = $talento->toVirtualPagoCompra(true);
+            $estados = ['aprobado'];
+            return view('admin.compras.show', compact('compra', 'estados'));
+        }
+
         $compra = PagoCompra::with([
             'pagoItems.item.imagenes',
+            'pagoItems.item.categoria',
+            'pagoItems.item.usuario.direcciones.provincia',
+            'pagoItems.item.usuario.direcciones.municipio',
             'carrito.usuario',
             'trazabilidad.admin',
             'tarjeta',
@@ -137,6 +153,39 @@ class AdminComprasController extends Controller
             'tracking_code' => 'required|string|max:100',
         ]);
 
+        if (str_starts_with((string) $id, 'TAL-')) {
+            $talento = \App\Models\PagoRegistroTalento::findFromVirtualOrderId((string) $id);
+            abort_if(!$talento, 404, 'Registro de talento no encontrado.');
+
+            $ncf = strtoupper(trim($request->ncf));
+            $updateData = [
+                'ncf'            => $ncf,
+                'ncf_emitido_at' => $talento->ncf_emitido_at ?? now(),
+            ];
+
+            if ($request->filled('tipo_comprobante')) {
+                $updateData['tipo_comprobante'] = $request->tipo_comprobante;
+                if ($request->tipo_comprobante === 'E31') {
+                    $rncLimpio = preg_replace('/[^0-9]/', '', (string) $request->input('rnc_cliente', $talento->rnc_cliente));
+                    $updateData['rnc_cliente'] = $rncLimpio ?: $talento->rnc_cliente;
+                    $updateData['razon_social'] = trim((string) $request->input('razon_social', $talento->razon_social)) ?: $talento->razon_social;
+                } else {
+                    $updateData['rnc_cliente'] = null;
+                    $updateData['razon_social'] = null;
+                }
+            }
+
+            $talento->update($updateData);
+
+            if ($talento->user) {
+                $texto = "Tu Comprobante Fiscal ({$ncf}) para el registro de talento #{$id} ya está disponible en tu historial.";
+                event(new NuevaNotificacion($texto, $talento->user->id));
+            }
+
+            return redirect()->back()
+                ->with('success', "Comprobante fiscal {$ncf} guardado correctamente.");
+        }
+
         $compra = PagoCompra::with(['carrito.usuario'])->findOrFail($id);
 
         // Construir URL de rastreo
@@ -168,11 +217,215 @@ class AdminComprasController extends Controller
             ->with('success', 'Tracking enviado correctamente.');
     }
 
+    /**
+     * Registra o actualiza el e-NCF (y opcionalmente datos fiscales) de una orden.
+     */
+    public function actualizarNcf(Request $request, $id)
+    {
+        $request->validate([
+            'ncf'              => ['required', 'string', 'min:8', 'max:30', 'regex:/^[A-Za-z0-9\-]+$/'],
+            'tipo_comprobante' => 'nullable|in:E31,E32',
+            'rnc_cliente'      => 'nullable|string|max:20',
+            'razon_social'     => 'nullable|string|max:255',
+        ], [
+            'ncf.required' => 'Debes ingresar el número de comprobante fiscal (e-NCF).',
+            'ncf.regex'    => 'El e-NCF solo debe contener letras y números (ej: E310000000001).',
+        ]);
+
+        if (str_starts_with((string) $id, 'TAL-')) {
+            $talento = \App\Models\PagoRegistroTalento::findFromVirtualOrderId((string) $id);
+            abort_if(!$talento, 404, 'Registro de talento no encontrado.');
+
+            $ncf = strtoupper(trim($request->ncf));
+            $updateData = [
+                'ncf'            => $ncf,
+                'ncf_emitido_at' => $talento->ncf_emitido_at ?? now(),
+            ];
+
+            if ($request->filled('tipo_comprobante')) {
+                $updateData['tipo_comprobante'] = $request->tipo_comprobante;
+                if ($request->tipo_comprobante === 'E31') {
+                    $rncLimpio = preg_replace('/[^0-9]/', '', (string) $request->input('rnc_cliente', $talento->rnc_cliente));
+                    $updateData['rnc_cliente'] = $rncLimpio ?: $talento->rnc_cliente;
+                    $updateData['razon_social'] = trim((string) $request->input('razon_social', $talento->razon_social)) ?: $talento->razon_social;
+                } else {
+                    $updateData['rnc_cliente'] = null;
+                    $updateData['razon_social'] = null;
+                }
+            }
+
+            $talento->update($updateData);
+
+            if ($talento->user) {
+                $texto = "Tu Comprobante Fiscal ({$ncf}) para el registro de talento #{$id} ya está disponible en tu historial.";
+                event(new NuevaNotificacion($texto, $talento->user->id));
+            }
+
+            return redirect()->back()
+                ->with('success', "Comprobante fiscal {$ncf} guardado correctamente.");
+        }
+
+        $compra = PagoCompra::with(['carrito.usuario'])->findOrFail($id);
+        $ncf = strtoupper(trim($request->ncf));
+        $esNuevo = empty($compra->ncf);
+
+        $updateData = [
+            'ncf'            => $ncf,
+            'ncf_emitido_at' => $compra->ncf_emitido_at ?? now(),
+        ];
+
+        if ($request->filled('tipo_comprobante')) {
+            $updateData['tipo_comprobante'] = $request->tipo_comprobante;
+            if ($request->tipo_comprobante === 'E31') {
+                $rncLimpio = preg_replace('/[^0-9]/', '', (string) $request->input('rnc_cliente', $compra->rnc_cliente));
+                $updateData['rnc_cliente'] = $rncLimpio ?: $compra->rnc_cliente;
+                $updateData['razon_social'] = trim((string) $request->input('razon_social', $compra->razon_social)) ?: $compra->razon_social;
+            } else {
+                $updateData['rnc_cliente'] = null;
+                $updateData['razon_social'] = null;
+            }
+        }
+
+        $compra->update($updateData);
+
+        \App\Models\CompraTrazabilidad::create([
+            'id_pago_compra'  => $compra->id_pago_compra,
+            'estado_anterior' => $compra->estatus,
+            'estado_nuevo'    => $compra->estatus,
+            'nota'            => ($esNuevo ? 'e-NCF asignado: ' : 'e-NCF actualizado: ') . $ncf,
+            'id_admin'        => auth()->id(),
+        ]);
+
+        $comprador = $compra->comprador;
+        if ($comprador) {
+            $texto = "Tu Comprobante Fiscal ({$ncf}) para la orden #{$compra->id_pago_compra} ya está disponible en tu historial.";
+            event(new NuevaNotificacion($texto, $comprador->id));
+        }
+
+        return redirect()->back()
+            ->with('success', "Comprobante fiscal {$ncf} guardado correctamente.");
+    }
+
+    /**
+     * Carga la orden con todas las relaciones requeridas para emitir su Factura Fiscal PDF / Email.
+     */
+    private function cargarCompraParaFactura(string $id): PagoCompra
+    {
+        if (str_starts_with($id, 'TAL-')) {
+            $talento = \App\Models\PagoRegistroTalento::findFromVirtualOrderId($id);
+            abort_if(!$talento, 404, 'Registro de talento no encontrado.');
+            return $talento->toVirtualPagoCompra(true);
+        }
+
+        return PagoCompra::with([
+            'pagoItems.item.categoria',
+            'pagoItems.item.usuario',
+            'carrito.usuario',
+            'direccion.provincia',
+            'direccion.municipio',
+            'tarjeta',
+            'proveedorPago',
+        ])->findOrFail($id);
+    }
+
+    /**
+     * Vista previa o descarga PDF de la Factura Fiscal oficial de la orden (Admin / Contable).
+     */
+    public function descargarFacturaPdf(Request $request, $id)
+    {
+        $compra = $this->cargarCompraParaFactura($id);
+
+        if ($request->has('preview')) {
+            return view('historial.factura_pdf', compact('compra'));
+        }
+
+        $pdf = Pdf::loadView('historial.factura_pdf', compact('compra'));
+        $sufijo = $compra->ncf ?: Str::limit($compra->id_pago_compra, 8, '');
+        $fileName = "factura-fiscal-{$sufijo}.pdf";
+
+        if ($request->has('save_to_desktop')) {
+            $desktopPath = 'C:\\Users\\iperez\\Desktop\\facturas fiscales';
+            if (!file_exists($desktopPath)) {
+                mkdir($desktopPath, 0777, true);
+            }
+            $pdf->save($desktopPath . '\\' . $fileName);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Factura guardada correctamente en: ' . $desktopPath . '\\' . $fileName,
+            ]);
+        }
+
+        return $pdf->download($fileName);
+    }
+
+    /**
+     * Envía por correo al comprador (o correo especificado) la Factura Fiscal bien estructurada con su PDF adjunto.
+     */
+    public function enviarFacturaCorreo(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'email_destino' => 'nullable|email|max:255',
+            'nota_correo'   => 'nullable|string|max:1000',
+        ], [
+            'email_destino.email' => 'Ingresa un correo electrónico válido para enviar la factura.',
+            'nota_correo.max'     => 'La nota del correo no debe superar los 1000 caracteres.',
+        ]);
+
+        $compra = $this->cargarCompraParaFactura($id);
+        $emailDestino = trim((string) ($validated['email_destino'] ?? '')) ?: ($compra->comprador?->email ?? '');
+
+        if ($emailDestino === '') {
+            return redirect()->back()
+                ->with('error', 'No se encontró un correo electrónico para enviar la factura.');
+        }
+
+        try {
+            $pdfBytes = Pdf::loadView('historial.factura_pdf', compact('compra'))->output();
+
+            Mail::to($emailDestino)->send(
+                new FacturaFiscalMail($compra, $pdfBytes, $validated['nota_correo'] ?? null)
+            );
+
+            $detalleNcf = $compra->ncf ? "e-NCF: {$compra->ncf}" : 'Pendiente e-NCF';
+            if (!str_starts_with((string) $id, 'TAL-')) {
+                CompraTrazabilidad::create([
+                    'id_pago_compra'  => $compra->id_pago_compra,
+                    'estado_anterior' => $compra->estatus,
+                    'estado_nuevo'    => $compra->estatus,
+                    'nota'            => "Factura fiscal ({$compra->tipo_comprobante_label} | {$detalleNcf}) enviada por correo a {$emailDestino}.",
+                    'id_admin'        => auth()->id(),
+                ]);
+            }
+
+            $comprador = $compra->comprador;
+            if ($comprador) {
+                $texto = $compra->ncf
+                    ? "Hemos enviado tu factura fiscal ({$compra->ncf}) de la orden #{$compra->id_pago_compra} a {$emailDestino}."
+                    : "Hemos enviado tu factura de la orden #{$compra->id_pago_compra} a {$emailDestino}.";
+                event(new NuevaNotificacion($texto, $comprador->id));
+            }
+
+            return redirect()->back()
+                ->with('success', "Factura fiscal enviada correctamente al correo {$emailDestino}.");
+        } catch (\Throwable $e) {
+            Log::error('Error al enviar factura fiscal por correo', [
+                'id_pago_compra' => $compra->id_pago_compra,
+                'email'          => $emailDestino,
+                'error'          => $e->getMessage(),
+            ]);
+
+            return redirect()->back()
+                ->with('error', 'No se pudo enviar la factura por correo: ' . $e->getMessage());
+        }
+    }
+
     public function showVenta($id)
     {
         $venta = PagoCompra::with([
             'pagoItems.item.imagenes',
-            'pagoItems.item.usuario',
+            'pagoItems.item.usuario.direcciones.provincia',
+            'pagoItems.item.usuario.direcciones.municipio',
             'pagoItems.item.categoria',
             'carrito.usuario',
             'trazabilidad.admin',
@@ -301,6 +554,7 @@ class AdminComprasController extends Controller
         $compra = PagoCompra::with([
             'pagoItems.item.usuario.direcciones.provincia',
             'pagoItems.item.usuario.direcciones.municipio',
+            'pagoItems.item.categoria',
             'carrito.usuario',
             'direccion.provincia',
             'direccion.municipio',

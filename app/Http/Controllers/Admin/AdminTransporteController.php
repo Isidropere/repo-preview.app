@@ -137,6 +137,13 @@ class AdminTransporteController extends Controller
         $solicitud->estado = 'aprobada';
         $solicitud->save();
 
+        if ((float) $solicitud->precio_estimado_total > 0) {
+            app(\App\Services\DGII\DgiiEmissionService::class)->despacharEmisionSiAplica(
+                \App\Models\DgiiComprobanteEcf::REF_SOLICITUD_TRANSPORTE,
+                $solicitud->id
+            );
+        }
+
         if ($solicitud->id_usuario) {
             $mensaje = "Tu solicitud de transporte y mudanza para el día {$solicitud->fecha_servicio->format('d/m/Y')} ha sido APROBADA.";
             

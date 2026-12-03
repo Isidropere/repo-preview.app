@@ -15,26 +15,40 @@ class CheckoutScreen extends StatefulWidget {
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
   List   _direcciones  = [];
-  Map?   _delivery;
   int?   _idDireccion;
   bool   _loading      = true;
   bool   _pagando      = false;
   String _errorMsg     = '';
 
   double _costoEnvio = 0.0;
+  double _itbisEnvio = 0.0;
+  double _itbisPct = 18.0;
   int? _diasHabiles;
   bool _calculandoEnvio = false;
   bool _aceptarPoliticas = false;
   bool _deliveryCostError = false;
 
+  String _tipoComprobante = 'E32';
+  final TextEditingController _rncCtrl = TextEditingController();
+  final TextEditingController _razonSocialCtrl = TextEditingController();
+
   @override
   void initState() {
     super.initState();
+    final df = widget.carrito['datos_fiscales'];
+    if (df is Map) {
+      final tipo = df['tipo_comprobante']?.toString();
+      if (tipo == 'E31' || tipo == 'E32') _tipoComprobante = tipo!;
+      _rncCtrl.text = df['rnc_cliente']?.toString() ?? '';
+      _razonSocialCtrl.text = df['razon_social']?.toString() ?? '';
+    }
     _loadDatos();
   }
 
   @override
   void dispose() {
+    _rncCtrl.dispose();
+    _razonSocialCtrl.dispose();
     super.dispose();
   }
 
@@ -47,10 +61,35 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       final results = await Future.wait([
         ApiClient.get('/direcciones', auth: true, useCache: false),
         ApiClient.get('/delivery/config'),
+        ApiClient.get('/pago/datos-fiscales', auth: true, useCache: false),
       ]);
 
       if (results[0].statusCode == 200) _direcciones = jsonDecode(results[0].body);
-      if (results[1].statusCode == 200) _delivery = jsonDecode(results[1].body);
+      if (results[1].statusCode == 200) {
+        final cfgBody = jsonDecode(results[1].body);
+        final List cfgList = (cfgBody is Map && cfgBody['data'] is List) ? cfgBody['data'] : [];
+        for (final row in cfgList) {
+          if (row is Map) {
+            if (row['clave'] == 'itbis') {
+              _itbisPct = double.tryParse(row['porcentaje']?.toString() ?? '18.0') ?? 18.0;
+            }
+          }
+        }
+      }
+      if (results[2].statusCode == 200) {
+        final fiscalBody = jsonDecode(results[2].body);
+        final fiscal = (fiscalBody is Map && fiscalBody['data'] is Map) ? fiscalBody['data'] : null;
+        if (fiscal != null) {
+          final tipo = fiscal['tipo_comprobante']?.toString();
+          if (tipo == 'E31' || tipo == 'E32') {
+            _tipoComprobante = tipo!;
+          }
+          final rnc = fiscal['rnc_cliente']?.toString() ?? '';
+          final razon = fiscal['razon_social']?.toString() ?? '';
+          if (rnc.isNotEmpty) _rncCtrl.text = rnc;
+          if (razon.isNotEmpty) _razonSocialCtrl.text = razon;
+        }
+      }
 
       // Preseleccionar la dirección predeterminada
       if (_direcciones.isNotEmpty) {
@@ -78,6 +117,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       if (mounted) {
         setState(() {
           _costoEnvio = 0.0;
+          _itbisEnvio = 0.0;
           _diasHabiles = null;
           _deliveryCostError = false;
         });
@@ -94,6 +134,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       if (mounted) {
         setState(() {
           _costoEnvio = 0.0;
+          _itbisEnvio = 0.0;
           _diasHabiles = null;
           _deliveryCostError = false;
         });
@@ -140,6 +181,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           if (mounted) {
             setState(() {
               _costoEnvio = double.tryParse(body['costo_envio_total'].toString()) ?? 0.0;
+              if (body['itbis_pct'] != null) {
+                _itbisPct = double.tryParse(body['itbis_pct'].toString()) ?? _itbisPct;
+              }
+              _itbisEnvio = double.tryParse(body['itbis_envio']?.toString() ?? '') ??
+                  double.parse((_costoEnvio * (_itbisPct / 100.0)).toStringAsFixed(2));
               _diasHabiles = int.tryParse(body['dias_habiles'].toString());
               _calculandoEnvio = false;
               _deliveryCostError = false;
@@ -150,6 +196,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           if (mounted) {
             setState(() {
               _costoEnvio = 0.0;
+              _itbisEnvio = 0.0;
               _diasHabiles = null;
               _calculandoEnvio = false;
               _deliveryCostError = true;
@@ -165,6 +212,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     if (mounted) {
       setState(() {
         _costoEnvio = 0.0;
+        _itbisEnvio = 0.0;
         _diasHabiles = null;
         _calculandoEnvio = false;
         _deliveryCostError = false;
@@ -249,16 +297,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           final double neto = (valor * cantidad) - (descuento * cantidad);
           if (neto > 0) {
             final isServicio = (itemData['id_categoria_item'] == 29);
-            if (isServicio) {
-              sum += neto * 0.10; // 10% ISR
-            } else {
-              sum += neto * 0.18; // 18% ITBIS
+            if (!isServicio) {
+              sum += neto * (_itbisPct / 100.0); // ITBIS productos
             }
           }
         }
       }
     }
-    return sum;
+    if (widget.carrito['tipo'] != 'servicio' && _envio > 0) {
+      sum += _itbisEnvio;
+    }
+    return double.parse(sum.toStringAsFixed(2));
+  }
+
+  String get _etiquetaImpuesto {
+    return 'ITBIS (${_itbisPct.toStringAsFixed(0)}%)';
   }
 
   double get _totalFinal => _subtotal - _totalDescuento + _totalImpuestos + _envio;
@@ -285,15 +338,32 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       );
       return;
     }
+    if (_tipoComprobante == 'E31') {
+      final rncLimpio = _rncCtrl.text.replaceAll(RegExp(r'\D'), '');
+      if (rncLimpio.length != 9 && rncLimpio.length != 11) {
+        setState(() => _errorMsg = 'El RNC o Cédula debe tener 9 u 11 dígitos numéricos para Crédito Fiscal (E31).');
+        return;
+      }
+      if (_razonSocialCtrl.text.trim().length < 2) {
+        setState(() => _errorMsg = 'Debes ingresar la Razón Social o Nombre registrado en la DGII.');
+        return;
+      }
+    }
     if (!_aceptarPoliticas) {
       setState(() => _errorMsg = 'Debes aceptar los Términos y Condiciones y las Políticas de Privacidad.');
       return;
     }
     setState(() { _pagando = true; _errorMsg = ''; });
 
-    final Map<String, dynamic> payload = {};
+    final Map<String, dynamic> payload = {
+      'tipo_comprobante': _tipoComprobante,
+    };
     if (!esServicio) {
       payload['id_direccion'] = _idDireccion;
+    }
+    if (_tipoComprobante == 'E31') {
+      payload['rnc_cliente'] = _rncCtrl.text.trim();
+      payload['razon_social'] = _razonSocialCtrl.text.trim();
     }
 
     try {
@@ -324,7 +394,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         }
       } else {
         final body = jsonDecode(res.body);
-        setState(() => _errorMsg = body['message'] ?? 'Error al procesar el pago.');
+        String msg = body['message']?.toString() ?? 'Error al procesar el pago.';
+        if (body is Map && body['errors'] is Map && (body['errors'] as Map).isNotEmpty) {
+          final firstVal = (body['errors'] as Map).values.first;
+          if (firstVal is List && firstVal.isNotEmpty) {
+            msg = firstVal.first.toString();
+          }
+        }
+        setState(() => _errorMsg = msg);
       }
     } catch (e) {
       setState(() {
@@ -582,10 +659,77 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 ],
                 if (_totalImpuestos > 0) ...[
                   const SizedBox(height: 4),
-                  _fila('Impuestos (ITBIS/ISR)', 'RD\$ ${_totalImpuestos.toStringAsFixed(2)}'),
+                  _fila(_etiquetaImpuesto, 'RD\$ ${_totalImpuestos.toStringAsFixed(2)}'),
                 ],
                 const Divider(height: 16),
                 _fila('TOTAL', 'RD\$ ${_totalFinal.toStringAsFixed(2)}', bold: true),
+
+                // ─ Comprobante Fiscal DGII (E32 / E31) ─
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.grey.shade200),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Comprobante Fiscal (DGII)',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: kTextDark),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Center(child: Text('Consumidor Final (E32)', style: TextStyle(fontSize: 11))),
+                              selected: _tipoComprobante == 'E32',
+                              selectedColor: kPrimary.withOpacity(0.15),
+                              onSelected: (_) => setState(() => _tipoComprobante = 'E32'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Center(child: Text('Crédito Fiscal (E31)', style: TextStyle(fontSize: 11))),
+                              selected: _tipoComprobante == 'E31',
+                              selectedColor: kPrimary.withOpacity(0.15),
+                              onSelected: (_) => setState(() => _tipoComprobante = 'E31'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_tipoComprobante == 'E31') ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _rncCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'RNC o Cédula (9 u 11 dígitos) *',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                            filled: true,
+                            fillColor: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _razonSocialCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Razón Social / Nombre *',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                            filled: true,
+                            fillColor: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
 
                 // ─ Checkbox Políticas y Legal (Requisito AZUL) ─
                 const SizedBox(height: 12),

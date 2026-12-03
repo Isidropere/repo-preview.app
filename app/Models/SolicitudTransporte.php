@@ -28,6 +28,9 @@ class SolicitudTransporte extends Model
         'piso_destino',
         'distancia_km',
         'precio_estimado_total',
+        'subtotal_estimado',
+        'itbis_pct',
+        'impuestos_estimados',
         'dimensiones_carga',
         'estado',
         'camion_tamano',
@@ -35,10 +38,20 @@ class SolicitudTransporte extends Model
         'distancia_base_a_origen',
         'cantidad_productos_transporte',
         'peso_carga',
+        'tipo_comprobante',
+        'rnc_cliente',
+        'razon_social',
+        'ncf',
+        'ncf_emitido_at',
     ];
 
     protected $casts = [
-        'fecha_servicio' => 'date',
+        'fecha_servicio'        => 'date',
+        'precio_estimado_total' => 'decimal:2',
+        'subtotal_estimado'     => 'decimal:2',
+        'itbis_pct'             => 'decimal:2',
+        'impuestos_estimados'   => 'decimal:2',
+        'ncf_emitido_at'        => 'datetime',
     ];
 
     /**

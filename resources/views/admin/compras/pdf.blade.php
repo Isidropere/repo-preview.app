@@ -145,11 +145,11 @@
                         <td class="label">Sector:</td>
                         <td>{{ $dir->sector ?? 'N/A' }}</td>
                         <td class="label">Municipio:</td>
-                        <td>{{ $dir->municipio->municipio ?? $dir->id_municipio ?? 'N/A' }}</td>
+                        <td>{{ $dir->nombre_municipio }}</td>
                     </tr>
                     <tr>
                         <td class="label">Provincia:</td>
-                        <td>{{ $dir->provincia->provincia ?? $dir->id_provincia ?? 'N/A' }}</td>
+                        <td>{{ $dir->nombre_provincia }}</td>
                         <td class="label">Referencia:</td>
                         <td>{{ $dir->referencia ?? 'N/A' }}</td>
                     </tr>
@@ -180,11 +180,11 @@
                     <td class="label">Sector:</td>
                     <td>{{ $dir->sector ?? 'N/A' }}</td>
                     <td class="label">Municipio:</td>
-                    <td>{{ $dir->municipio->municipio ?? $dir->id_municipio }}</td>
+                    <td>{{ $dir->nombre_municipio }}</td>
                 </tr>
                 <tr>
                     <td class="label">Provincia:</td>
-                    <td>{{ $dir->provincia->provincia ?? $dir->id_provincia }}</td>
+                    <td>{{ $dir->nombre_provincia }}</td>
                     <td class="label">Tel. Contacto:</td>
                     <td>{{ $dir->telefono_contacto ?? 'N/A' }}</td>
                 </tr>
