@@ -185,8 +185,9 @@
                             <input type="hidden" name="distancia_km" id="distancia_km" value="0">
                         </div>
                         <div>
-                            <span class="block text-xs font-bold text-gray-500 uppercase">Precio Estimado (Ruta + Artículos)</span>
+                            <span class="block text-xs font-bold text-gray-500 uppercase">Precio Estimado (con ITBIS {{ number_format($config['itbis_pct'] ?? 18, 0) }}%)</span>
                             <span id="precio-display" class="text-xl font-black text-green-600">RD$ 0.00</span>
+                            <span id="precio-desglose-fiscal" class="block text-xs text-gray-500 mt-0.5">Subtotal: RD$ 0.00 · ITBIS: RD$ 0.00</span>
                             <input type="hidden" name="precio_estimado_total" id="precio_estimado_total" value="0">
                         </div>
                     </div>
@@ -228,7 +229,8 @@ document.addEventListener('DOMContentLoaded', function() {
         precio_km_operacion: {{ $config['precio_km_operacion'] ?? 50 }},
         peso_base_maximo: {{ $config['peso_base_maximo'] ?? 40 }},
         intervalo_peso_extra: {{ $config['intervalo_peso_extra'] ?? 20 }},
-        precio_peso_extra: {{ $config['precio_peso_extra'] ?? 50 }}
+        precio_peso_extra: {{ $config['precio_peso_extra'] ?? 50 }},
+        itbis_pct: {{ $config['itbis_pct'] ?? 18 }}
     };
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -479,9 +481,19 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }
         
-        document.getElementById('precio_estimado_total').value = totalFinal.toFixed(2);
-        document.getElementById('precio-display').innerText = 'RD$ ' + totalFinal.toLocaleString('es-DO', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-        document.getElementById('precio-display').title = desglose;
+        const subtotalBase = +totalFinal.toFixed(2);
+        const itbisPct = parseFloat(CONFIG.itbis_pct || 18);
+        const itbisMonto = +(subtotalBase * (itbisPct / 100)).toFixed(2);
+        const totalConItbis = +(subtotalBase + itbisMonto).toFixed(2);
+
+        document.getElementById('precio_estimado_total').value = totalConItbis.toFixed(2);
+        document.getElementById('precio-display').innerText = 'RD$ ' + totalConItbis.toLocaleString('es-DO', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        document.getElementById('precio-display').title = desglose + ` | ITBIS (${itbisPct}%): RD$ ${itbisMonto.toFixed(2)}`;
+        const desgloseEl = document.getElementById('precio-desglose-fiscal');
+        if (desgloseEl) {
+            desgloseEl.innerText = 'Subtotal: RD$ ' + subtotalBase.toLocaleString('es-DO', {minimumFractionDigits: 2, maximumFractionDigits: 2})
+                + ` · ITBIS (${Math.round(itbisPct)}%): RD$ ` + itbisMonto.toLocaleString('es-DO', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        }
     };
     
     window.verificarLimiteTransporte = function() {

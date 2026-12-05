@@ -172,6 +172,16 @@
                 <td class="label">Distancia Estimada:</td>
                 <td class="value">{{ $solicitud->distancia_km ?: '0' }} km</td>
             </tr>
+            @if(!is_null($solicitud->subtotal_estimado) && (float)$solicitud->impuestos_estimados > 0)
+            <tr>
+                <td class="label">Subtotal Servicio (Base):</td>
+                <td class="value">RD$ {{ number_format($solicitud->subtotal_estimado, 2) }}</td>
+            </tr>
+            <tr>
+                <td class="label">ITBIS ({{ number_format($solicitud->itbis_pct ?? 18, 0) }}%):</td>
+                <td class="value">RD$ {{ number_format($solicitud->impuestos_estimados, 2) }}</td>
+            </tr>
+            @endif
             <tr>
                 <td class="label" style="font-size: 16px; color: #28a745;">Precio Estimado Total:</td>
                 <td class="value" style="font-size: 16px; font-weight: bold; color: #28a745;">RD$ {{ number_format($solicitud->precio_estimado_total, 2) }}</td>

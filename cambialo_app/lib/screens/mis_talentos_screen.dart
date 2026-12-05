@@ -19,6 +19,10 @@ class _MisTalentosScreenState extends State<MisTalentosScreen> {
   bool _loading = true;
   String? _errorMsg;
   double _tarifa = 100.0; // Tarifa dinámica obtenida del servidor
+  double _itbisPct = 18.0;
+  String _tipoFiscalDefault = 'E32';
+  String _rncDefault = '';
+  String _razonDefault = '';
 
   // Filtros de búsqueda (idénticos a la web)
   String _searchQuery = '';
@@ -37,11 +41,18 @@ class _MisTalentosScreenState extends State<MisTalentosScreen> {
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map;
         final val = double.tryParse(data['monto_registro']?.toString() ?? '');
-        if (val != null) {
-          setState(() {
-            _tarifa = val;
-          });
-        }
+        final itb = double.tryParse(data['itbis_pct']?.toString() ?? '');
+        final fiscal = data['datos_fiscales'] as Map?;
+        setState(() {
+          if (val != null) _tarifa = val;
+          if (itb != null) _itbisPct = itb;
+          if (fiscal != null) {
+            final t = fiscal['tipo_comprobante']?.toString();
+            if (t == 'E31' || t == 'E32') _tipoFiscalDefault = t!;
+            _rncDefault = fiscal['rnc_cliente']?.toString() ?? '';
+            _razonDefault = fiscal['razon_social']?.toString() ?? '';
+          }
+        });
       }
     } catch (e) {
       print('DEBUG: Fallo al cargar tarifa de talento: $e');
@@ -690,57 +701,151 @@ class _MisTalentosScreenState extends State<MisTalentosScreen> {
   void _mostrarDialogoRecarga(int itemId, String name) {
     int cantidad = 1;
     final double tarifa = _tarifa;
+    String tipoComprobante = _tipoFiscalDefault;
+    final rncCtrl = TextEditingController(text: _rncDefault);
+    final razonCtrl = TextEditingController(text: _razonDefault);
+    String? dialogError;
 
     showDialog(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
+            final double subtotal = double.parse((tarifa * cantidad).toStringAsFixed(2));
+            final double itbis = subtotal > 0 ? double.parse((subtotal * (_itbisPct / 100.0)).toStringAsFixed(2)) : 0.0;
+            final double total = double.parse((subtotal + itbis).toStringAsFixed(2));
+
             return AlertDialog(
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               title: const Text('Aumentar Publicaciones', style: TextStyle(fontWeight: FontWeight.bold)),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Incrementa el inventario de publicaciones de: $name', style: const TextStyle(fontSize: 13, color: kTextGray)),
-                  const SizedBox(height: 16),
-                  const Text('CANTIDAD DE PUBLICACIONES', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: kTextGray)),
-                  const SizedBox(height: 6),
-                  Container(
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Colors.grey.shade300),
-                      borderRadius: BorderRadius.circular(12),
-                      color: Colors.grey.shade50,
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Incrementa el inventario de publicaciones de: $name', style: const TextStyle(fontSize: 13, color: kTextGray)),
+                    const SizedBox(height: 14),
+                    const Text('CANTIDAD DE PUBLICACIONES', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: kTextGray)),
+                    const SizedBox(height: 6),
+                    Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Colors.grey.shade300),
+                        borderRadius: BorderRadius.circular(12),
+                        color: Colors.grey.shade50,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.remove, color: kTextGray),
+                            onPressed: cantidad > 1
+                                ? () => setDialogState(() => cantidad--)
+                                : null,
+                          ),
+                          Text(
+                            '$cantidad',
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kTextDark),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.add, color: kTextGray),
+                            onPressed: () => setDialogState(() => cantidad++),
+                          ),
+                        ],
+                      ),
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade50,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.grey.shade200),
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('Subtotal:', style: TextStyle(fontSize: 12, color: kTextGray)),
+                              Text('RD\$ ${_formatPrice(subtotal)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('ITBIS (${_itbisPct.toStringAsFixed(0)}%):', style: const TextStyle(fontSize: 12, color: kTextGray)),
+                              Text('RD\$ ${_formatPrice(itbis)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                            ],
+                          ),
+                          const Divider(height: 12),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('Total a Pagar:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                              Text('RD\$ ${_formatPrice(total)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: kSecondary)),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('COMPROBANTE FISCAL (DGII)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: kTextGray)),
+                    const SizedBox(height: 6),
+                    Row(
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.remove, color: kTextGray),
-                          onPressed: cantidad > 1
-                              ? () => setDialogState(() => cantidad--)
-                              : null,
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Text('Cons. Final (E32)', style: TextStyle(fontSize: 11)),
+                            selected: tipoComprobante == 'E32',
+                            onSelected: (_) => setDialogState(() {
+                              tipoComprobante = 'E32';
+                              dialogError = null;
+                            }),
+                          ),
                         ),
-                        Text(
-                          '$cantidad',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kTextDark),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.add, color: kTextGray),
-                          onPressed: () => setDialogState(() => cantidad++),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Text('Créd. Fiscal (E31)', style: TextStyle(fontSize: 11)),
+                            selected: tipoComprobante == 'E31',
+                            onSelected: (_) => setDialogState(() {
+                              tipoComprobante = 'E31';
+                              dialogError = null;
+                            }),
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text('Tarifa por publicación: RD\$ ${_formatPrice(tarifa)}', style: const TextStyle(fontSize: 11, color: kTextGray)),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Total a Pagar: RD\$ ${_formatPrice(tarifa * cantidad)}',
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: kSecondary),
-                  ),
-                ],
+                    if (tipoComprobante == 'E31') ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: rncCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 13,
+                        decoration: const InputDecoration(
+                          labelText: 'RNC (9 dígitos) o Cédula (11)',
+                          counterText: '',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: razonCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Razón Social / Nombre',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ],
+                    if (dialogError != null) ...[
+                      const SizedBox(height: 8),
+                      Text(dialogError!, style: const TextStyle(color: Colors.red, fontSize: 11)),
+                    ],
+                  ],
+                ),
               ),
               actions: [
                 TextButton(
@@ -753,10 +858,27 @@ class _MisTalentosScreenState extends State<MisTalentosScreen> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   onPressed: () async {
+                    final query = <String, String>{
+                      'cantidad': cantidad.toString(),
+                      'tipo_comprobante': tipoComprobante,
+                    };
+                    if (tipoComprobante == 'E31') {
+                      final rncDigits = rncCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+                      final razon = razonCtrl.text.trim();
+                      if (rncDigits.length != 9 && rncDigits.length != 11) {
+                        setDialogState(() => dialogError = 'RNC de 9 dígitos o Cédula de 11 requerido.');
+                        return;
+                      }
+                      if (razon.isEmpty) {
+                        setDialogState(() => dialogError = 'Razón Social requerida para E31.');
+                        return;
+                      }
+                      query['rnc_cliente'] = rncDigits;
+                      query['razon_social'] = razon;
+                    }
                     Navigator.pop(ctx);
-                    final String rawPayUrl = '${kBaseUrl.replaceAll('/api', '')}/talento/pago/recargar-movil/$itemId?cantidad=$cantidad';
-                    final String fixedPayUrl = ApiClient.fixImageUrl(rawPayUrl);
-                    final Uri url = Uri.parse(fixedPayUrl);
+                    final baseUri = Uri.parse(ApiClient.fixImageUrl('${kBaseUrl.replaceAll('/api', '')}/talento/pago/recargar-movil/$itemId'));
+                    final Uri url = baseUri.replace(queryParameters: query);
                     if (await canLaunchUrl(url)) {
                       await launchUrl(url, mode: LaunchMode.externalApplication);
                     } else {

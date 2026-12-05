@@ -28,9 +28,9 @@
     };
     $estadoTexto = match($sol->estado) {
         'pendiente_aprobacion' => 'Pendiente',
-        'aprobada' => 'Aprobada',
+        'aprobada' => 'Aprobada / Procesada',
         'rechazada' => 'Rechazada',
-        'pagada' => 'Pagada',
+        'pagada' => 'Procesada',
         default => ucfirst($sol->estado),
     };
 @endphp
@@ -46,10 +46,13 @@
                 <span class="estado-badge" style="font-size:0.7rem;font-weight:700;padding:3px 10px;border-radius:999px;flex-shrink:0;{{ $estadoColor }}">{{ $estadoTexto }}</span>
             </div>
             <div style="font-size:0.78rem;color:#6b7280;line-height:1.5;">
-                <div>Comprador: <strong>{{ $sol->comprador?->nombres ?? '' }} {{ $sol->comprador?->apellidos ?? '' }}</strong></div>
+                <div>Solicitante: <strong>{{ $sol->comprador?->nombres ?? '' }} {{ $sol->comprador?->apellidos ?? '' }}</strong></div>
                 <div style="margin-top:0.15rem;">📍 Ubicación: <strong style="color:#374151;">{{ $direccionCompleta }}</strong></div>
                 <div style="display:flex;align-items:center;gap:0.75rem;margin-top:0.25rem;flex-wrap:wrap;">
-                    <span>Monto: <strong style="color:#2563eb;">RD$ {{ number_format($sol->monto_total, 2) }}</strong></span>
+                    <span style="color:#059669;font-weight:600;">Sin cobro en plataforma (RD$ 0.00)</span>
+                    @if($sol->item?->valor)
+                    <span>Tarifa ref.: <strong>RD$ {{ number_format((float) $sol->item->valor, 2) }}</strong></span>
+                    @endif
                     <span>Cant: {{ $sol->cantidad }}</span>
                     @if($sol->fecha_servicio)
                     <span style="color:#059669;font-weight:700;display:flex;align-items:center;gap:3px;background:#ecfdf5;padding:2px 8px;border-radius:6px;border:1px solid #10b981;">
@@ -67,8 +70,9 @@
         <button type="button"
             data-accion="aprobar"
             onclick="accionSolicitud({{ $sol->id_solicitud }}, 'aprobar', this.closest('.solicitud-card'))"
+            title="Aprueba la solicitud y descuenta 1 derecho de publicación (desactiva si es el último)"
             style="flex:1;padding:0.5rem;background:#16a34a;color:#fff;border:none;border-radius:0.5rem;font-size:0.8rem;font-weight:700;cursor:pointer;">
-            Aprobar
+            Aprobar y Procesar
         </button>
         <button type="button"
             data-accion="rechazar"

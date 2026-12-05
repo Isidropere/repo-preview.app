@@ -497,6 +497,83 @@ class AuthApiController extends Controller
         ]);
     }
 
+    public function loginApple(Request $request)
+    {
+        $request->validate([
+            'apple_id'  => 'required|string',
+            'email'     => 'nullable|email',
+            'nombres'   => 'nullable|string',
+            'apellidos' => 'nullable|string',
+        ]);
+
+        $isNewUser = false;
+        // Buscar usuario existente por apple_id o por email (si fue provisto)
+        $user = User::where('apple_id', $request->apple_id)->first();
+
+        if (!$user && $request->filled('email')) {
+            $user = User::where('email', $request->email)->first();
+        }
+
+        if ($user) {
+            if (!$user->apple_id) {
+                $user->apple_id = $request->apple_id;
+                $user->save();
+            }
+        } else {
+            $isNewUser = true;
+            $email = $request->email ?: ($request->apple_id . '@privaterelay.appleid.com');
+            $nombres = $request->nombres ?: 'Usuario';
+            $apellidos = $request->apellidos ?: 'Apple';
+
+            $baseUsername = strtolower(preg_replace('/\s+/', '', $nombres));
+            $username = User::where('nombre_usuario', $baseUsername)->exists() 
+                ? $baseUsername . '_' . Str::random(4) 
+                : $baseUsername;
+
+            $userData = [
+                'nombres'           => $nombres,
+                'apellidos'         => $apellidos,
+                'email'             => $email,
+                'telefono'          => '',
+                'apple_id'          => $request->apple_id,
+                'nombre_usuario'    => $username,
+                'password'          => Hash::make(Str::random(24)),
+                'password_defined'  => false,
+                'estatus'           => 1,
+                'id_tipo_usuario'   => 1,
+                'email_verified_at' => now(),
+            ];
+
+            if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'active')) {
+                $userData['active'] = 1;
+            }
+
+            $user = User::create($userData);
+        }
+
+        if (!$user->estatus) {
+            return response()->json(['message' => 'Cuenta desactivada.'], 403);
+        }
+
+        $token = $user->createToken('mobile-app')->plainTextToken;
+
+        $this->verificarInventarioUsuario($user);
+
+        if ($isNewUser) {
+            \App\Models\Message::create([
+                'id_emisor'   => null,
+                'id_receptor' => $user->id,
+                'mensaje'     => '¡Bienvenido a Cambialo! Explora productos, servicios y talentos para intercambiar o comprar.',
+                'leido'       => false,
+            ]);
+        }
+
+        return response()->json([
+            'token' => $token,
+            'user'  => $this->formatUser($user),
+        ]);
+    }
+
     private function formatUser(User $user): array
     {
         $avatarUrl = 'https://ui-avatars.com/api/?name=' . urlencode($user->nombres . ' ' . $user->apellidos) . '&background=f58634&color=fff&size=128';

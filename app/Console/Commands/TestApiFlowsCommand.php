@@ -39,7 +39,7 @@ class TestApiFlowsCommand extends Command
             ]);
             
             Direcciones::firstOrCreate(['id_user' => $users[$i]->id], [
-                'id_provincia' => 1, 'id_municipio' => 1, 'calle' => "Calle API",
+                'id_provincia' => '01', 'id_municipio' => '01-01', 'calle' => "Calle API",
                 'numero' => "123", 'sector' => 'Sector', 'codigo_postal' => '10000',
                 'referencia' => 'Prueba API'
             ]);

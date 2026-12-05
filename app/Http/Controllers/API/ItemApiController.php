@@ -740,8 +740,9 @@ class ItemApiController extends Controller
             ], 422);
         }
 
-        // 2. Validar datos básicos del talento
-        $rules = [
+        // 2. Validar datos básicos del talento + datos fiscales DGII
+        $fiscalRules = \App\Services\CheckoutService::reglasValidacionFiscal();
+        $rules = array_merge([
             'item'              => 'required|string|max:150',
             'presentacion'      => 'required|string',
             'valor'             => 'required_if:tipo_trans,1,3|nullable|numeric|min:0',
@@ -752,19 +753,25 @@ class ItemApiController extends Controller
             'imagen_principal'  => 'nullable|file|mimes:jpeg,png,jpg,gif,webp,mp4,mov|max:20480',
             'imagenes.*'        => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048',
             'cantidad'          => 'nullable|integer|min:1',
-        ];
+        ], $fiscalRules['rules']);
 
-        $validated = $request->validate($rules);
+        $validated = $request->validate($rules, $fiscalRules['messages']);
+        $datosFiscales = \App\Services\CheckoutService::normalizarDatosFiscales(
+            $request->input('tipo_comprobante', 'E32'),
+            $request->input('rnc_cliente'),
+            $request->input('razon_social')
+        );
 
         $esCategoria29 = (int) $validated['id_categoria_item'] === 29;
         if (!$esCategoria29) {
             return response()->json(['success' => false, 'message' => 'La categoría seleccionada no corresponde al talento.'], 422);
         }
 
-        // 3. Obtener tarifa
+        // 3. Obtener tarifa y calcular desglose con ITBIS
         $config = \App\Models\ConfigTarifaCategoria29::vigente();
         $cantidad = (int) ($validated['cantidad'] ?? 1);
-        $monto = (float) $config->monto_registro * $cantidad;
+        $desglose = $config->calcularDesglosePublicacion($cantidad);
+        $monto = $desglose['total'];
 
         \DB::beginTransaction();
         try {
@@ -836,24 +843,38 @@ class ItemApiController extends Controller
 
                 \Illuminate\Support\Facades\Cache::forget('home_intercambio');
                 \Illuminate\Support\Facades\Cache::forget('home_venta');
+                \App\Models\PagoRegistroTalento::guardarBorradorFiscalItem($item->id_item, (int) $user->id, $datosFiscales);
 
-                $redirectUrl = route('talento.pago.iniciar-movil', ['id_item' => $item->id_item]);
+                $redirectParams = ['id_item' => $item->id_item];
+                if ($datosFiscales['tipo_comprobante'] === 'E31') {
+                    $redirectParams['tipo_comprobante'] = 'E31';
+                    $redirectParams['rnc_cliente'] = $datosFiscales['rnc_cliente'];
+                    $redirectParams['razon_social'] = $datosFiscales['razon_social'];
+                }
+                $redirectUrl = route('talento.pago.iniciar-movil', $redirectParams);
 
                 return response()->json([
                     'success'      => true,
                     'message'      => 'Talento registrado. Redirigiendo al pago...',
                     'redirect_url' => $redirectUrl,
+                    'desglose'     => $desglose,
                 ], 201);
             }
 
             // Registrar PagoRegistroTalento para tarifa gratuita
             $transactionId = 'GRATIS_' . time() . '_' . \Illuminate\Support\Str::random(4);
             \App\Models\PagoRegistroTalento::create([
-                'id_item'        => $item->id_item,
-                'id_user'        => $user->id,
-                'transaction_id' => $transactionId,
-                'monto_pagado'   => $monto,
-                'estatus'        => 'aprobado',
+                'id_item'          => $item->id_item,
+                'id_user'          => $user->id,
+                'transaction_id'   => $transactionId,
+                'monto_pagado'     => $monto,
+                'subtotal'         => $desglose['subtotal'],
+                'impuestos'        => $desglose['impuestos'],
+                'itbis_pct'        => $desglose['itbis_pct'],
+                'tipo_comprobante' => $datosFiscales['tipo_comprobante'],
+                'rnc_cliente'      => $datosFiscales['rnc_cliente'],
+                'razon_social'     => $datosFiscales['razon_social'],
+                'estatus'          => 'aprobado',
             ]);
 
             \DB::commit();

@@ -26,12 +26,26 @@ class PagoEnvioIntercambio extends Model
         'id_negociacion',
         'id_user',
         'monto',
+        'monto_envio',
+        'impuestos',
         'tipo_pago',
         'estado',
         'id_tarjeta',
         'transaction_id',
         'approval_code',
         'id_pago_registro_talento',
+        'tipo_comprobante',
+        'rnc_cliente',
+        'razon_social',
+        'ncf',
+        'ncf_emitido_at',
+    ];
+
+    protected $casts = [
+        'monto'          => 'decimal:2',
+        'monto_envio'    => 'decimal:2',
+        'impuestos'      => 'decimal:2',
+        'ncf_emitido_at' => 'datetime',
     ];
 
     public function negociacion()

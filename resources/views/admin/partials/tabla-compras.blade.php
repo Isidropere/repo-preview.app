@@ -16,6 +16,7 @@
                 <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Items</th>
                 <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Dirección (Recogida / Entrega)</th>
                 <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Monto</th>
+                <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Fiscal / e-NCF</th>
                 <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Estado</th>
                 <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Acciones</th>
             </tr>
@@ -92,6 +93,24 @@
                 </td>
                 <td class="px-4 py-3 font-semibold text-gray-800">
                     RD$ {{ number_format($compra->total ?? 0, 2) }}
+                </td>
+                <td class="px-4 py-3 text-xs">
+                    @if(($compra->tipo_comprobante ?? 'E32') === 'E31')
+                        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800">E31 Crédito Fiscal</span>
+                        @if($compra->rnc_cliente)
+                            <p class="font-mono text-gray-700 mt-0.5">RNC: {{ $compra->rnc_cliente }}</p>
+                        @endif
+                        @if($compra->razon_social)
+                            <p class="text-[11px] text-gray-500 truncate max-w-[160px]" title="{{ $compra->razon_social }}">{{ $compra->razon_social }}</p>
+                        @endif
+                    @else
+                        <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-gray-600">E32 Cons. Final</span>
+                    @endif
+                    @if($compra->ncf)
+                        <p class="font-mono text-[11px] font-bold text-emerald-700 mt-1">e-NCF: {{ $compra->ncf }}</p>
+                    @elseif(in_array($compra->estatus, ['aprobado', 'enviado', 'entregado']))
+                        <p class="text-[10px] text-amber-600 font-medium mt-1">Pendiente e-NCF</p>
+                    @endif
                 </td>
                 <td class="px-4 py-3">
                     <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium {{ $badgeClass }}">

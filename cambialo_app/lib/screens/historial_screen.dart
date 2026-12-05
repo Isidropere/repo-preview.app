@@ -298,10 +298,14 @@ class _ComprasTab extends StatelessWidget {
             // Desglose de totales si aplica
             Builder(
               builder: (context) {
+                final bool isDelivery = ApiClient.parseBool(c['is_delivery_payment']);
                 final double total = double.tryParse(c['total']?.toString() ?? '0') ?? 0;
                 final double impuestos = double.tryParse(c['impuestos']?.toString() ?? '0') ?? 0;
                 final double costoEnvio = double.tryParse(c['costo_envio']?.toString() ?? '0') ?? 0;
                 final double subtotal = total - impuestos - costoEnvio;
+                final String labelImpuesto = (c['etiqueta_impuesto']?.toString().trim().isNotEmpty == true)
+                    ? '${c['etiqueta_impuesto']}:'
+                    : 'Impuestos:';
 
                 if (impuestos > 0 || costoEnvio > 0) {
                   return Container(
@@ -314,11 +318,12 @@ class _ComprasTab extends StatelessWidget {
                     ),
                     child: Column(
                       children: [
-                        _infoRow('Subtotal de productos:', 'RD\$ ${subtotal.toStringAsFixed(2)}'),
+                        if (!isDelivery || subtotal.abs() >= 0.01)
+                          _infoRow('Subtotal de productos:', 'RD\$ ${subtotal.toStringAsFixed(2)}'),
                         if (costoEnvio > 0)
                           _infoRow('Costo de Envío:', 'RD\$ ${costoEnvio.toStringAsFixed(2)}'),
                         if (impuestos > 0)
-                          _infoRow('Impuestos:', 'RD\$ ${impuestos.toStringAsFixed(2)}'),
+                          _infoRow(labelImpuesto, 'RD\$ ${impuestos.toStringAsFixed(2)}'),
                         const Divider(height: 12, color: Color(0xFFEEEEEE)),
                         _infoRow('Total Pagado:', 'RD\$ ${total.toStringAsFixed(2)}', isBold: true, valueColor: kPrimary),
                       ],

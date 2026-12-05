@@ -136,6 +136,7 @@ if ($data['carrito']->tipo === 'servicio') {
             'carrito'          => $data['carrito'],
             'total'            => $data['total'],
             'proveedoresInfo'  => $proveedoresInfo,
+            'datosFiscales'    => \App\Models\PagoCompra::ultimosDatosFiscalesUsuario(auth()->id()),
             'municipioDefault' => auth()->user()
                 ->direcciones()
                 ->with('municipio')

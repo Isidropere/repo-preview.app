@@ -232,6 +232,8 @@ class DeliveryService
             'corta' => 5, 'larga' => 7, 'especial' => 10, default => 7,
         };
 
+        $desgloseFiscal = $this->desglosarItbisEnvio($costoTotal);
+
         return [
             'zona'              => $zona->zona,
             'tipo'              => $zona->tipo,
@@ -252,7 +254,29 @@ class DeliveryService
                 'recargo_sobredimensionado' => $recargo,
                 'sobredimensionado_aplicado' => $recargoAplicado,
             ],
-            'costo_envio_total' => $costoTotal,
+            'costo_envio_total'     => $costoTotal,
+            'itbis_pct'             => $desgloseFiscal['itbis_pct'],
+            'itbis_envio'           => $desgloseFiscal['itbis_envio'],
+            'costo_envio_con_itbis' => $desgloseFiscal['costo_envio_con_itbis'],
+        ];
+    }
+
+    /**
+     * Calcula el ITBIS vigente aplicado sobre un costo base de envío.
+     *
+     * @return array{costo_envio_total: float, itbis_pct: float, itbis_envio: float, costo_envio_con_itbis: float}
+     */
+    public function desglosarItbisEnvio(float $costoBase, ?float $itbisPct = null): array
+    {
+        $costoBase = max(0.0, round($costoBase, 2));
+        $pct = $itbisPct ?? (float) (CheckoutService::obtenerTasasImpuestos()['itbis'] ?? 18.00);
+        $itbisEnvio = $costoBase > 0 ? round($costoBase * ($pct / 100), 2) : 0.0;
+
+        return [
+            'costo_envio_total'     => $costoBase,
+            'itbis_pct'             => $pct,
+            'itbis_envio'           => $itbisEnvio,
+            'costo_envio_con_itbis' => round($costoBase + $itbisEnvio, 2),
         ];
     }
 

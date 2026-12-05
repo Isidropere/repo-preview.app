@@ -99,6 +99,17 @@ class DevolucionService
                     $item->update(['estatus' => 0]); // Inactivo de nuevo
                 }
 
+                // Emitir Nota de Crédito DGII (E34) asíncronamente si existía e-CF válido
+                try {
+                    app(\App\Services\DGII\DgiiEmissionService::class)->despacharNotaCreditoSiAplica(
+                        \App\Models\DgiiComprobanteEcf::REF_PAGO_TALENTO,
+                        $pagoTalento->id,
+                        "Devolución registro talento: {$motivoTexto}"
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning('[DevolucionService] No se pudo encolar Nota de Crédito E34 (talento): ' . $e->getMessage());
+                }
+
                 return ['success' => true, 'message' => 'Devolución de registro de talento procesada con éxito.'];
             }
 
@@ -159,6 +170,17 @@ class DevolucionService
                         $campoPago => false,
                         'estado' => 'aceptado' // Retroceder estado para que puedan volver a elegir o cancelar
                     ]);
+                }
+
+                // Emitir Nota de Crédito DGII (E34) asíncronamente si existía e-CF válido
+                try {
+                    app(\App\Services\DGII\DgiiEmissionService::class)->despacharNotaCreditoSiAplica(
+                        \App\Models\DgiiComprobanteEcf::REF_PAGO_ENVIO,
+                        $pagoEnvio->id,
+                        "Devolución pago envío intercambio: {$motivoTexto}"
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning('[DevolucionService] No se pudo encolar Nota de Crédito E34 (envío): ' . $e->getMessage());
                 }
 
                 return ['success' => true, 'message' => 'Devolución de pago de envío de intercambio procesada con éxito.'];
@@ -263,6 +285,17 @@ class DevolucionService
 
             // 8. Procesar reversión en el ERP
             $this->erpService->procesarVentaCancelada($compra);
+
+            // 8.1 Emitir Nota de Crédito DGII (E34) asíncronamente si existía e-CF válido
+            try {
+                app(\App\Services\DGII\DgiiEmissionService::class)->despacharNotaCreditoSiAplica(
+                    \App\Models\DgiiComprobanteEcf::REF_PAGO_COMPRA,
+                    $compra->id_pago_compra,
+                    "Devolución orden #{$compra->id_pago_compra}: {$motivoTexto}"
+                );
+            } catch (\Throwable $e) {
+                Log::warning('[DevolucionService] No se pudo encolar Nota de Crédito E34 (compra): ' . $e->getMessage());
+            }
 
             // 9. Enviar notificaciones a los administradores
             try {

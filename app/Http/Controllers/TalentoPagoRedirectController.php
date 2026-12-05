@@ -66,14 +66,30 @@ class TalentoPagoRedirectController extends Controller
             return redirect()->route('items.admintalento')->with('success', 'El talento ya se encuentra publicado y pagado.');
         }
 
-        // Obtener tarifa y calcular monto total
+        // Obtener tarifa y calcular monto total con ITBIS vigente
         $config = ConfigTarifaCategoria29::vigente();
         $cantidad = (int)($item->inventarios?->cantidad ?? 1);
-        $monto = (float) $config->monto_registro * $cantidad;
+        $desglose = $config->calcularDesglosePublicacion($cantidad);
+        $monto = $desglose['total'];
+        $fiscal = $this->resolverDatosFiscalesRequest($item);
 
         if ($monto <= 0) {
             // Si no requiere pago, activamos de inmediato
             $item->update(['estatus' => 1]);
+            PagoRegistroTalento::create([
+                'id_item'          => $item->id_item,
+                'id_user'          => $userId,
+                'transaction_id'   => 'GRATIS_' . time(),
+                'monto_pagado'     => 0.00,
+                'subtotal'         => 0.00,
+                'impuestos'        => 0.00,
+                'itbis_pct'        => $desglose['itbis_pct'],
+                'tipo_comprobante' => $fiscal['tipo_comprobante'],
+                'rnc_cliente'      => $fiscal['rnc_cliente'],
+                'razon_social'     => $fiscal['razon_social'],
+                'estatus'          => 'aprobado',
+                'notas'            => 'Publicado automáticamente con tarifa cero.',
+            ]);
             return redirect()->route('items.admintalento')->with('success', 'Talento publicado correctamente (tarifa cero).');
         }
 
@@ -93,20 +109,30 @@ class TalentoPagoRedirectController extends Controller
         }
 
         $orderNumber = 'TAL-' . $item->id_item . '-' . time();
+        \Illuminate\Support\Facades\Cache::put(
+            "talento_fiscal_order_{$orderNumber}",
+            array_merge($fiscal, $desglose),
+            now()->addHours(2)
+        );
+
         $azulData = $this->azulProvider->generarCamposFormulario($monto, $orderNumber, [
+            'tax'          => $desglose['impuestos'],
             'approved_url' => $approvedUrl,
             'declined_url' => $declinedUrl,
             'cancel_url'   => $cancelUrl,
         ]);
 
-        // Registrar log de pago
+        // Registrar log de pago incluyendo campos AZUL y metadatos fiscales/desglose
         DB::table('logs_pagos')->insert([
             'id_user'          => $userId,
             'custom_order_id'  => $orderNumber,
             'provider'         => $provider,
             'transaction_type' => 'talento_init',
             'amount'           => $monto,
-            'request_payload'  => json_encode($azulData['fields']),
+            'request_payload'  => json_encode(array_merge($azulData['fields'], [
+                '_fiscal'   => $fiscal,
+                '_desglose' => $desglose,
+            ])),
             'response_payload' => json_encode([]),
             'is_success'       => true,
             'created_at'       => now(),
@@ -147,7 +173,8 @@ class TalentoPagoRedirectController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($item, $request, $parts, $isRecharge) {
+            $pagoTalento = null;
+            DB::transaction(function () use ($item, $request, $parts, $isRecharge, &$pagoTalento) {
                 $cantidad = $isRecharge ? (int)($parts[2] ?? 1) : 1;
 
                 if ($isRecharge) {
@@ -165,18 +192,63 @@ class TalentoPagoRedirectController extends Controller
                 // Cambiar el talento a activo
                 $item->update(['estatus' => 1]);
 
-                // Registrar pago del talento
+                // Registrar pago del talento con desglose ITBIS y datos fiscales DGII
+                $orderNumber = (string) $request->input('OrderNumber');
+                $cachedOrder = \Illuminate\Support\Facades\Cache::pull("talento_fiscal_order_{$orderNumber}")
+                    ?? \Illuminate\Support\Facades\Cache::pull("talento_fiscal_item_{$item->id_item}")
+                    ?? [];
+
+                if (empty($cachedOrder['tipo_comprobante']) || empty($cachedOrder['total'])) {
+                    $initLog = DB::table('logs_pagos')
+                        ->where('custom_order_id', $orderNumber)
+                        ->where('transaction_type', 'talento_init')
+                        ->orderByDesc('id')
+                        ->first();
+                    if ($initLog && !empty($initLog->request_payload)) {
+                        $payloadInit = json_decode($initLog->request_payload, true);
+                        if (is_array($payloadInit)) {
+                            if (is_array($payloadInit['_fiscal'] ?? null)) {
+                                $cachedOrder = array_merge($cachedOrder, $payloadInit['_fiscal']);
+                            }
+                            if (is_array($payloadInit['_desglose'] ?? null)) {
+                                $cachedOrder = array_merge($cachedOrder, $payloadInit['_desglose']);
+                            }
+                        }
+                    }
+                    if (empty($cachedOrder['tipo_comprobante'])) {
+                        $draft = PagoRegistroTalento::obtenerBorradorFiscalItem((int) $item->id_item);
+                        if (is_array($draft)) {
+                            $cachedOrder = array_merge($cachedOrder, $draft);
+                        }
+                    }
+                }
+
                 $config = ConfigTarifaCategoria29::vigente();
                 $cantidadMonto = $isRecharge ? $cantidad : (int)($item->inventarios?->cantidad ?? 1);
-                $monto = (float) $config->monto_registro * $cantidadMonto;
+                $desglose = (isset($cachedOrder['total']) && isset($cachedOrder['subtotal']))
+                    ? $cachedOrder
+                    : $config->calcularDesglosePublicacion($cantidadMonto);
+
+                $fiscal = \App\Services\CheckoutService::normalizarDatosFiscales(
+                    $cachedOrder['tipo_comprobante'] ?? 'E32',
+                    $cachedOrder['rnc_cliente'] ?? null,
+                    $cachedOrder['razon_social'] ?? null,
+                );
+                $monto = (float) $desglose['total'];
 
                 $pagoTalento = PagoRegistroTalento::create([
-                    'id_item'        => $item->id_item,
-                    'id_user'        => $item->id_user,
-                    'transaction_id' => $request->input('RRN') ?? $request->input('AuthorizationCode') ?? 'REDIRECT_AZUL_' . time(),
-                    'monto_pagado'   => $monto,
-                    'estatus'        => 'aprobado',
-                    'notas'          => ($isRecharge ? "Recarga de {$cantidad} publicaciones" : "Pago registro talento") . ' procesado vía redirección AZUL. Código Autorización: ' . $request->input('AuthorizationCode'),
+                    'id_item'          => $item->id_item,
+                    'id_user'          => $item->id_user,
+                    'transaction_id'   => $request->input('RRN') ?? $request->input('AuthorizationCode') ?? 'REDIRECT_AZUL_' . time(),
+                    'monto_pagado'     => $monto,
+                    'subtotal'         => (float) $desglose['subtotal'],
+                    'impuestos'        => (float) $desglose['impuestos'],
+                    'itbis_pct'        => (float) $desglose['itbis_pct'],
+                    'tipo_comprobante' => $fiscal['tipo_comprobante'],
+                    'rnc_cliente'      => $fiscal['rnc_cliente'],
+                    'razon_social'     => $fiscal['razon_social'],
+                    'estatus'          => 'aprobado',
+                    'notas'            => ($isRecharge ? "Recarga de {$cantidad} publicaciones" : "Pago registro talento") . ' procesado vía redirección AZUL. Código Autorización: ' . $request->input('AuthorizationCode'),
                 ]);
 
                 // Generar Contabilidad (Asiento y Caja)
@@ -200,6 +272,13 @@ class TalentoPagoRedirectController extends Controller
                 \Illuminate\Support\Facades\Cache::forget('home_intercambio');
                 \Illuminate\Support\Facades\Cache::forget('home_venta');
             });
+
+            if ($pagoTalento && (float) $pagoTalento->monto_pagado > 0) {
+                app(\App\Services\DGII\DgiiEmissionService::class)->despacharEmisionSiAplica(
+                    \App\Models\DgiiComprobanteEcf::REF_PAGO_TALENTO,
+                    $pagoTalento->id
+                );
+            }
 
             return $this->mostrarVistaResultado(true, '¡Felicidades! Tu talento ha sido pagado y publicado exitosamente.', $item);
         } catch (\Throwable $e) {
@@ -318,8 +397,13 @@ class TalentoPagoRedirectController extends Controller
             return redirect()->route('items.admintalento')->with('error', 'El ítem seleccionado no es de la categoría de talentos.');
         }
 
+        $fiscalRules = \App\Services\CheckoutService::reglasValidacionFiscal();
+        request()->validate($fiscalRules['rules'], $fiscalRules['messages']);
+        $fiscal = $this->resolverDatosFiscalesRequest($item);
+
         $config = ConfigTarifaCategoria29::vigente();
-        $monto = (float) $config->monto_registro * $cantidad;
+        $desglose = $config->calcularDesglosePublicacion($cantidad);
+        $monto = $desglose['total'];
 
         if ($monto <= 0) {
             if ($item->inventarios) {
@@ -359,7 +443,14 @@ class TalentoPagoRedirectController extends Controller
         }
 
         $orderNumber = 'TALREC-' . $item->id_item . '-' . $cantidad . '-' . time();
+        \Illuminate\Support\Facades\Cache::put(
+            "talento_fiscal_order_{$orderNumber}",
+            array_merge($fiscal, $desglose),
+            now()->addHours(2)
+        );
+
         $azulData = $this->azulProvider->generarCamposFormulario($monto, $orderNumber, [
+            'tax'          => $desglose['impuestos'],
             'approved_url' => $approvedUrl,
             'declined_url' => $declinedUrl,
             'cancel_url'   => $cancelUrl,
@@ -371,7 +462,10 @@ class TalentoPagoRedirectController extends Controller
             'provider'         => $provider,
             'transaction_type' => 'talento_init',
             'amount'           => $monto,
-            'request_payload'  => json_encode($azulData['fields']),
+            'request_payload'  => json_encode(array_merge($azulData['fields'], [
+                '_fiscal'   => $fiscal,
+                '_desglose' => $desglose,
+            ])),
             'response_payload' => json_encode([]),
             'is_success'       => true,
             'created_at'       => now(),
@@ -382,5 +476,33 @@ class TalentoPagoRedirectController extends Controller
             'url'    => $azulData['url'],
             'fields' => $azulData['fields']
         ]);
+    }
+
+    /**
+     * Resuelve los datos fiscales (E31/E32, RNC, Razón Social) desde query/request o borrador DB/caché del ítem.
+     */
+    private function resolverDatosFiscalesRequest(?Item $item = null): array
+    {
+        $req = request();
+        if ($req->filled('tipo_comprobante')) {
+            return \App\Services\CheckoutService::normalizarDatosFiscales(
+                $req->input('tipo_comprobante'),
+                $req->input('rnc_cliente'),
+                $req->input('razon_social'),
+            );
+        }
+
+        if ($item) {
+            $cached = PagoRegistroTalento::obtenerBorradorFiscalItem((int) $item->id_item);
+            if (is_array($cached) && !empty($cached['tipo_comprobante'])) {
+                return \App\Services\CheckoutService::normalizarDatosFiscales(
+                    $cached['tipo_comprobante'],
+                    $cached['rnc_cliente'] ?? null,
+                    $cached['razon_social'] ?? null,
+                );
+            }
+        }
+
+        return \App\Services\CheckoutService::normalizarDatosFiscales('E32');
     }
 }

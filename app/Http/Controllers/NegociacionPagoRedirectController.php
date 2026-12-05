@@ -93,8 +93,10 @@ class NegociacionPagoRedirectController extends Controller
                 ->with('error', 'Debes registrar una dirección de envío antes de pagar.');
         }
 
-        // 2. Calcular costo
-        $montoACobrar = 0;
+        // 2. Calcular costo base de envío + 18% ITBIS
+        $montoEnvioBase = 0.0;
+        $itbisEnvio = 0.0;
+        $montoACobrar = 0.0;
         if ($neg->item) {
             $deliveryService = app(\App\Services\DeliveryService::class);
             $resultado = $deliveryService->calcular(
@@ -109,7 +111,14 @@ class NegociacionPagoRedirectController extends Controller
             if (!$resultado['success'] && (($resultado['error_code'] ?? null) === 'MISSING_DELIVERY_TARIFF' || ($resultado['error_code'] ?? null) === 'ZONA_NO_CONTEMPLADA')) {
                 return redirect()->route('negociaciones.mis')->with('error', $resultado['message'] ?? 'Actualmente no está contemplado viajar a esa zona del país.');
             }
-            $montoACobrar = $resultado['success'] ? ($resultado['costo_envio_total'] ?? 0) : 0;
+            if ($resultado['success']) {
+                $montoEnvioBase = (float) ($resultado['costo_envio_total'] ?? 0);
+                $desgloseFiscal = isset($resultado['itbis_envio'])
+                    ? $resultado
+                    : $deliveryService->desglosarItbisEnvio($montoEnvioBase);
+                $itbisEnvio = (float) ($desgloseFiscal['itbis_envio'] ?? 0);
+                $montoACobrar = (float) ($desgloseFiscal['costo_envio_con_itbis'] ?? round($montoEnvioBase + $itbisEnvio, 2));
+            }
         }
 
         if ($montoACobrar <= 0) {
@@ -121,6 +130,8 @@ class NegociacionPagoRedirectController extends Controller
                     'id_negociacion' => $neg->id_negociacion,
                     'id_user'        => $userId,
                     'monto'          => 0,
+                    'monto_envio'    => 0,
+                    'impuestos'      => 0,
                     'tipo_pago'      => 'sin_pago',
                     'estado'         => 'pagado',
                 ]);
@@ -137,6 +148,8 @@ class NegociacionPagoRedirectController extends Controller
             'estado'         => 'pendiente',
         ], [
             'monto'          => $montoACobrar,
+            'monto_envio'    => $montoEnvioBase,
+            'impuestos'      => $itbisEnvio,
             'tipo_pago'      => 'tarjeta',
             'id_tarjeta'     => null,
         ]);
@@ -146,6 +159,7 @@ class NegociacionPagoRedirectController extends Controller
 
         $orderNumber = 'INT-' . $pagoEnvio->id . '-' . time();
         $azulData = $this->azulProvider->generarCamposFormulario($montoACobrar, $orderNumber, [
+            'tax'          => $itbisEnvio,
             'approved_url' => route('negociaciones.pago.aprobado') . $queryParam,
             'declined_url' => route('negociaciones.pago.declinado') . $queryParam,
             'cancel_url'   => route('negociaciones.pago.cancelado') . $queryParam,
@@ -217,6 +231,13 @@ class NegociacionPagoRedirectController extends Controller
                 // Evaluar transiciones de estado
                 $this->actualizarEstadoTransicion($neg);
             });
+
+            if ((float) $pagoEnvio->monto > 0 && $pagoEnvio->tipo_pago === 'tarjeta') {
+                app(\App\Services\DGII\DgiiEmissionService::class)->despacharEmisionSiAplica(
+                    \App\Models\DgiiComprobanteEcf::REF_PAGO_ENVIO,
+                    $pagoEnvio->id
+                );
+            }
 
             return $this->mostrarVistaResultado(true, '¡El pago de tu envío se ha registrado exitosamente!', $pagoEnvio->id);
         } catch (\Throwable $e) {

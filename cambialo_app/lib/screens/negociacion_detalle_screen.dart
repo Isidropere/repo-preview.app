@@ -372,6 +372,9 @@ class _NegociacionDetalleScreenState extends State<NegociacionDetalleScreen> {
 
     bool calculandoEnvio = true;
     double montoEnvio = 0.0;
+    double itbisEnvio = 0.0;
+    double itbisPct = 18.0;
+    double montoTotalEnvio = 0.0;
     String errorEnvio = '';
 
     showDialog(
@@ -398,6 +401,11 @@ class _NegociacionDetalleScreenState extends State<NegociacionDetalleScreen> {
                            final body = jsonDecode(res.body);
                            if (body['success'] == true) {
                              montoEnvio = double.tryParse(body['costo_envio_total']?.toString() ?? '0') ?? 0.0;
+                             itbisPct = double.tryParse(body['itbis_pct']?.toString() ?? '18') ?? 18.0;
+                             itbisEnvio = double.tryParse(body['itbis_envio']?.toString() ?? '') ??
+                                 double.parse((montoEnvio * (itbisPct / 100.0)).toStringAsFixed(2));
+                             montoTotalEnvio = double.tryParse(body['costo_envio_con_itbis']?.toString() ?? '') ??
+                                 double.parse((montoEnvio + itbisEnvio).toStringAsFixed(2));
                            } else {
                              errorEnvio = body['message'] ?? 'Error al calcular costo de envío.';
                            }
@@ -425,7 +433,29 @@ class _NegociacionDetalleScreenState extends State<NegociacionDetalleScreen> {
                     Text(errorEnvio, style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
                   ],
                   if (!calculandoEnvio && errorEnvio.isEmpty) ...[
-                    Text('Monto de envío: RD\$ $montoEnvio', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: kPrimary)),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Costo de envío base:', style: TextStyle(fontSize: 13, color: kTextGray)),
+                        Text('RD\$ ${montoEnvio.toStringAsFixed(2)}', style: const TextStyle(fontSize: 13, color: kTextDark, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('ITBIS (${itbisPct.toStringAsFixed(0)}%):', style: const TextStyle(fontSize: 13, color: kTextGray)),
+                        Text('RD\$ ${itbisEnvio.toStringAsFixed(2)}', style: const TextStyle(fontSize: 13, color: kTextDark, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                    const Divider(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Total a pagar:', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kTextDark)),
+                        Text('RD\$ ${montoTotalEnvio.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: kPrimary)),
+                      ],
+                    ),
                     const SizedBox(height: 16),
                     Container(
                       padding: const EdgeInsets.all(10),

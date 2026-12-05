@@ -36,7 +36,8 @@ class TalentoRegistroPagoService
         int $userId,
         string $idTarjeta,
         ?string $cvv,
-        string $clientIp
+        string $clientIp,
+        array $datosFiscales = []
     ): array {
         // 1. Recuperar datos de sesión
         $datosTalento = session('talento_pendiente_data');
@@ -54,9 +55,16 @@ class TalentoRegistroPagoService
             return ['success' => false, 'error' => 'Tarjeta no válida o no pertenece a tu cuenta.'];
         }
 
-        // 3. Obtener monto de configuración
+        // 3. Obtener desglose con ITBIS vigente y normalizar datos fiscales DGII
         $config = ConfigTarifaCategoria29::vigente();
-        $monto = (float) $config->monto_registro;
+        $cantidad = (int) ($datosTalento['cantidad'] ?? 1);
+        $desglose = $config->calcularDesglosePublicacion($cantidad);
+        $monto = $desglose['total'];
+        $fiscal = CheckoutService::normalizarDatosFiscales(
+            $datosFiscales['tipo_comprobante'] ?? 'E32',
+            $datosFiscales['rnc_cliente'] ?? null,
+            $datosFiscales['razon_social'] ?? null,
+        );
 
         // 4. Preparar datos de tarjeta y cobrar
         $datosTarjeta = $tarjeta->datosDriver($cvv);
@@ -69,9 +77,10 @@ class TalentoRegistroPagoService
         $resultado = $this->pagoService->cobrarTarjeta($monto, '214', $datosTarjeta, $opciones);
 
         Log::info('[TalentoRegistroPago] Resultado cobro', [
-            'user_id' => $userId,
-            'success' => $resultado['success'],
-            'status'  => $resultado['status'] ?? null,
+            'user_id'          => $userId,
+            'success'          => $resultado['success'],
+            'status'           => $resultado['status'] ?? null,
+            'tipo_comprobante' => $fiscal['tipo_comprobante'],
         ]);
 
         if (!$resultado['success']) {
@@ -81,7 +90,7 @@ class TalentoRegistroPagoService
         // 5. Pago aprobado — guardar talento en transacción
         $pagoTalento = null;
         try {
-            $item = DB::transaction(function () use ($userId, $datosTalento, $resultado, $monto, &$pagoTalento) {
+            $item = DB::transaction(function () use ($userId, $datosTalento, $resultado, $desglose, $fiscal, &$pagoTalento) {
                 // Crear el ítem
                 $item = Item::create(array_merge($datosTalento, [
                     'id_user'    => $userId,
@@ -94,13 +103,19 @@ class TalentoRegistroPagoService
                 $archivosTemp = session('talento_pendiente_files', []);
                 $this->moverArchivosTemp($archivosTemp, $item->id_item);
 
-                // Registrar pago
+                // Registrar pago con desglose ITBIS y tipo comprobante DGII
                 $pagoTalento = PagoRegistroTalento::create([
-                    'id_item'        => $item->id_item,
-                    'id_user'        => $userId,
-                    'transaction_id' => $resultado['transaction_id'],
-                    'monto_pagado'   => $monto,
-                    'estatus'        => 'aprobado',
+                    'id_item'          => $item->id_item,
+                    'id_user'          => $userId,
+                    'transaction_id'   => $resultado['transaction_id'],
+                    'monto_pagado'     => $desglose['total'],
+                    'subtotal'         => $desglose['subtotal'],
+                    'impuestos'        => $desglose['impuestos'],
+                    'itbis_pct'        => $desglose['itbis_pct'],
+                    'tipo_comprobante' => $fiscal['tipo_comprobante'],
+                    'rnc_cliente'      => $fiscal['rnc_cliente'],
+                    'razon_social'     => $fiscal['razon_social'],
+                    'estatus'          => 'aprobado',
                 ]);
 
                 // Generar Contabilidad (Asiento y Caja)
@@ -115,6 +130,13 @@ class TalentoRegistroPagoService
 
                 return $item;
             });
+
+            if ($pagoTalento && (float) $pagoTalento->monto_pagado > 0) {
+                app(\App\Services\DGII\DgiiEmissionService::class)->despacharEmisionSiAplica(
+                    \App\Models\DgiiComprobanteEcf::REF_PAGO_TALENTO,
+                    $pagoTalento->id
+                );
+            }
 
             return ['success' => true, 'item' => $item, 'pago_talento_id' => $pagoTalento->id ?? null];
 

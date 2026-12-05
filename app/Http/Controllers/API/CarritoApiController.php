@@ -47,12 +47,13 @@ class CarritoApiController extends Controller
                 }
             }
         }
-        // Adjuntar municipioDefault
+        // Adjuntar municipioDefault y últimos datos fiscales para checkout móvil
         $resultado['data']['municipioDefault'] = $request->user()
             ->direcciones()
             ->with('municipio')
             ->where('es_predeterminada', 1)
             ->first()?->municipio?->municipio ?? '';
+        $resultado['data']['datos_fiscales'] = \App\Models\PagoCompra::ultimosDatosFiscalesUsuario($request->user()->id);
 
         // Return the full structured data for the mobile app
         return response()->json($resultado['data']);

@@ -237,11 +237,20 @@ function calcularMontoEnvioIntercambio(negId, montoEl) {
         })
         .then(function(r) { return r.json(); })
         .then(function(d) {
-            var costo = parseFloat(d.costo_envio_total || 0);
+            var base = parseFloat(d.costo_envio_total || 0);
+            var itbis = parseFloat(d.itbis_envio || 0);
+            var itbisPct = parseFloat(d.itbis_pct || 18);
+            var costo = parseFloat(d.costo_envio_con_itbis ?? (base + itbis));
             if (d.success && costo > 0) {
                 montoEl.textContent = 'RD$ ' + costo.toLocaleString('es-DO', {minimumFractionDigits: 2});
                 var spanMonto = document.getElementById('monto-envio-' + negId);
                 if (spanMonto) spanMonto.textContent = 'RD$ ' + costo.toLocaleString('es-DO', {minimumFractionDigits: 2});
+                var spanDesglose = document.getElementById('desglose-envio-' + negId);
+                if (spanDesglose) {
+                    spanDesglose.textContent = itbis > 0
+                        ? ' (Envío RD$ ' + base.toLocaleString('es-DO', {minimumFractionDigits: 2}) + ' + ITBIS ' + Math.round(itbisPct) + '% RD$ ' + itbis.toLocaleString('es-DO', {minimumFractionDigits: 2}) + ')'
+                        : '';
+                }
             } else {
                 if (d.error_code === 'MISSING_DELIVERY_TARIFF') {
                     alert('El sistema espera por una definición para el cálculo de Análisis de costos de envío.');

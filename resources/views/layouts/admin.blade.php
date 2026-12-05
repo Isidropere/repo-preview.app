@@ -115,6 +115,16 @@
                 </nav>
                 @endif
 
+                @if(auth()->user()->isAdmin || auth()->user()->isSuperAdminUser() || auth()->user()->isContableUser())
+                <div class="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2 mt-4">DGII e-CF</div>
+                <nav class="space-y-1 mb-6">
+                    <a href="{{ route('admin.dgii.index') }}" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg hover:bg-emerald-50 hover:text-emerald-700 transition-colors text-gray-700 {{ request()->routeIs('admin.dgii.*') ? 'bg-emerald-50 text-emerald-700 font-semibold' : '' }}">
+                        <i class="fas fa-qrcode w-5 text-center text-emerald-600"></i>
+                        Facturación e-CF (DGII)
+                    </a>
+                </nav>
+                @endif
+
                 @if(auth()->user()->isAdmin || auth()->user()->isSuperAdminUser())
                 <div class="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2 mt-4">Administración</div>
                 <nav class="space-y-1 mb-6">

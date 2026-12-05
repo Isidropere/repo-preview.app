@@ -31,11 +31,30 @@ class PagoRedirectController extends Controller
      */
     public function iniciarPago(Request $request)
     {
+        $fiscalRules = \App\Services\CheckoutService::reglasValidacionFiscal();
+        $request->validate($fiscalRules['rules'], $fiscalRules['messages']);
+
+        try {
+            $datosFiscales = \App\Services\CheckoutService::normalizarDatosFiscales(
+                $request->input('tipo_comprobante', 'E32'),
+                $request->input('rnc_cliente'),
+                $request->input('razon_social')
+            );
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->route('carrito.checkout_index')
+                ->withInput()
+                ->with('error', $e->getMessage());
+        }
+
+        $tipoComprobante = $datosFiscales['tipo_comprobante'];
+        $rncCliente = $datosFiscales['rnc_cliente'];
+        $razonSocial = $datosFiscales['razon_social'];
+
         $userId = auth()->id();
-        Log::info('[Azul Redirect] Iniciando pago', ['user_id' => $userId]);
+        Log::info('[Azul Redirect] Iniciando pago', ['user_id' => $userId, 'tipo_comprobante' => $tipoComprobante]);
 
         // 1. Obtener carrito y sus items seleccionados
-        $carrito = Carrito::with('itemsIntencionCompra.item.inventarios')
+        $carrito = Carrito::with(['itemsIntencionCompra.item.inventarios', 'itemsIntencionCompra.item.categoria'])
             ->where('id_user', $userId)
             ->first();
 
@@ -55,6 +74,13 @@ class PagoRedirectController extends Controller
         }
 
         $esServicio = $carrito->tipo === 'servicio';
+
+        // Los servicios en Categoría 29 NO generan cobro al solicitante; crean solicitud de aprobación
+        if ($esServicio) {
+            $resultadoSol = $this->solicitudService->crearDesdeCarrito($userId, $carrito);
+            return redirect()->route('carrito.show')
+                ->with($resultadoSol['success'] ? 'success' : 'error', $resultadoSol['message'] ?? 'Solicitud procesada.');
+        }
 
         // 3. Validar dirección de envío (solo para productos)
         $direccion = null;
@@ -86,37 +112,28 @@ class PagoRedirectController extends Controller
         }
 
         // 5. Calcular monto total (subtotal de artículos)
-        $montoTotal = $itemsSeleccionados->sum(
-            fn($i) => ($i->item->valor * $i->cantidad) - $i->descuento
-        );
+        $montoTotal = \App\Services\CheckoutService::calcularSubtotalArticulos($itemsSeleccionados);
 
         if ($montoTotal <= 0) {
             return redirect()->route('carrito.checkout_index')->with('error', 'El monto total debe ser mayor a cero.');
         }
 
-        // Calcular impuestos (ITBIS/ISR)
-        $totalImpuestos = $this->checkoutService->calcularImpuestos($itemsSeleccionados);
-        $costoEnvio = 0;
+        $costoEnvio = 0.0;
 
-        // Calcular costo de envío si aplica (solo para productos físicos)
+        // Calcular costo de envío primero (solo para productos físicos), pues su 18% ITBIS forma parte del total de impuestos
         if (!$esServicio && $direccion) {
-            $maxPeso = 0;
-            $maxAlto = 0;
-            $maxAncho = 0;
-            $maxProfundo = 0;
-            foreach ($itemsSeleccionados as $i) {
-                if ($i->item) {
-                    $itemCantidad = (int) ($i->cantidad ?? 1);
-                    $maxPeso += (float) ($i->item->peso_lbs ?? 0) * $itemCantidad;
-                    $maxAlto = max($maxAlto, (float) ($i->item->alto_cm ?? 0) * $itemCantidad);
-                    $maxAncho = max($maxAncho, (float) ($i->item->ancho_cm ?? 0));
-                    $maxProfundo = max($maxProfundo, (float) ($i->item->profundo_cm ?? 0));
-                }
-            }
-
+            $dims = \App\Services\CheckoutService::calcularDimensionesCarrito($itemsSeleccionados);
             $deliveryService = app(\App\Services\DeliveryService::class);
             $pueblo = $direccion->municipio->municipio ?? '';
-            $resultadoDelivery = $deliveryService->calcular($pueblo, 'persona', $montoTotal, $maxPeso, $maxAlto, $maxAncho, $maxProfundo);
+            $resultadoDelivery = $deliveryService->calcular(
+                $pueblo,
+                'persona',
+                $montoTotal,
+                $dims['peso'],
+                $dims['alto'],
+                $dims['ancho'],
+                $dims['profundo']
+            );
             
             // Si el delivery dio error de tarifa no definida, redirigir informando al usuario
             if (!$resultadoDelivery['success'] && ($resultadoDelivery['error_code'] ?? null) === 'MISSING_DELIVERY_TARIFF') {
@@ -124,17 +141,18 @@ class PagoRedirectController extends Controller
                     ->with('error', 'El sistema espera por una definición para el cálculo de Análisis de costos de envío. Por favor, espera a que el administrador defina el costo de envío.');
             }
             
-            $costoEnvio = $resultadoDelivery['success'] ? (float) ($resultadoDelivery['costo_envio_total'] ?? 0) : 0;
-            $montoTotal += $costoEnvio;
+            $costoEnvio = $resultadoDelivery['success'] ? (float) ($resultadoDelivery['costo_envio_total'] ?? 0) : 0.0;
         }
 
-        $montoTotal += $totalImpuestos;
+        // Calcular impuestos (ITBIS artículos + ITBIS envío 18% / ISR servicios)
+        $totalImpuestos = $this->checkoutService->calcularImpuestos($itemsSeleccionados, $costoEnvio);
+        $montoTotal = round($montoTotal + $costoEnvio + $totalImpuestos, 2);
 
         // 6. Transacción en base de datos para reservar stock y crear orden 'pendiente'
         try {
             PagoCompra::liberarOrdenesPendientes($carrito->id_carrito);
 
-            $pagoCompra = DB::transaction(function () use ($itemsSeleccionados, $carrito, $montoTotal, $direccion, $userId, $totalImpuestos, $costoEnvio) {
+            $pagoCompra = DB::transaction(function () use ($itemsSeleccionados, $carrito, $montoTotal, $direccion, $userId, $totalImpuestos, $costoEnvio, $tipoComprobante, $rncCliente, $razonSocial) {
                 // Evitar compras duplicadas simultáneas
                 $carritoLocked = Carrito::where('id_carrito', $carrito->id_carrito)->lockForUpdate()->first();
                 $yaExiste = PagoCompra::where('id_carrito', $carritoLocked->id_carrito)
@@ -153,6 +171,9 @@ class PagoRedirectController extends Controller
                     'estatus'           => 'pendiente',
                     'id_tarjeta'        => 'REDIRECT_AZUL', // Marcador para redirecciones
                     'autorizacion_pago' => null,
+                    'tipo_comprobante'  => $tipoComprobante,
+                    'rnc_cliente'       => $rncCliente,
+                    'razon_social'      => $razonSocial,
                     'id_proveedor_pago' => 1, // AZUL
                     'transaction_id'    => null,
                     'total'             => $montoTotal,
@@ -192,8 +213,8 @@ class PagoRedirectController extends Controller
                         'nombre_item'     => $itemModel->item,
                         'precio_unitario' => $itemModel->valor,
                         'cantidad'        => $itemIntencion->cantidad,
-                        'descuento'       => $itemIntencion->descuento ?? 0,
-                        'subtotal'        => ($itemModel->valor * $itemIntencion->cantidad) - ($itemIntencion->descuento ?? 0),
+                        'descuento'       => \App\Services\CheckoutService::calcularDescuentoLinea($itemIntencion),
+                        'subtotal'        => \App\Services\CheckoutService::calcularNetoItem($itemIntencion),
                         'imagen_url'      => $imagenUrl,
                     ]);
                 }
@@ -514,6 +535,12 @@ class PagoRedirectController extends Controller
             $this->erpService->procesarVentaAprobada($pagoCompra);
         });
 
+        // Programar emisión automática e-CF DGII tras confirmar el pago
+        app(\App\Services\DGII\DgiiEmissionService::class)->despacharEmisionSiAplica(
+            \App\Models\DgiiComprobanteEcf::REF_PAGO_COMPRA,
+            $pagoCompra->id_pago_compra
+        );
+
         // Registrar en logs_pagos
         DB::table('logs_pagos')->insert([
             'id_user'          => User::find(Carrito::find($pagoCompra->id_carrito)?->id_user)?->id ?? null,
@@ -595,12 +622,12 @@ class PagoRedirectController extends Controller
             if ($direccion) {
                 $dirTexto = "{$direccion->calle}";
                 if ($direccion->N_casa_edificio) $dirTexto .= ", #{$direccion->N_casa_edificio}";
-                if ($direccion->municipio?->municipio) $dirTexto .= ", {$direccion->municipio->municipio}";
-                if ($direccion->provincia?->provincia) $dirTexto .= ", {$direccion->provincia->provincia}";
+                if ($direccion->nombre_municipio !== 'N/A') $dirTexto .= ", {$direccion->nombre_municipio}";
+                if ($direccion->nombre_provincia !== 'N/A') $dirTexto .= ", {$direccion->nombre_provincia}";
                 $dirTexto .= ", República Dominicana";
             }
 
-            $fecha = now()->format('d/m/Y H:i A');
+            $fecha = now('America/Santo_Domingo')->format('d/m/Y h:i A');
             $totalFormatted = number_format($pagoCompra->total, 2);
 
             $subtotalItems = $pagoItems->sum('subtotal');
@@ -612,7 +639,13 @@ class PagoRedirectController extends Controller
                 $breakdownText .= "Costo de Envío: RD\$ " . number_format($costoEnvio, 2) . "\n";
             }
             if ($totalImpuestos > 0) {
-                $breakdownText .= "Impuestos: RD\$ " . number_format($totalImpuestos, 2) . "\n";
+                $breakdownText .= "{$pagoCompra->etiqueta_impuesto}: RD\$ " . number_format($totalImpuestos, 2) . "\n";
+            }
+
+            $fiscalText = "Tipo de Comprobante: " . $pagoCompra->tipo_comprobante_label . "\n";
+            if ($pagoCompra->tipo_comprobante === 'E31' && $pagoCompra->rnc_cliente) {
+                $fiscalText .= "RNC/Cédula: {$pagoCompra->rnc_cliente}\n";
+                $fiscalText .= "Razón Social: {$pagoCompra->razon_social}\n";
             }
 
             $emailContent = "Hola, {$user->nombres} {$user->apellidos}:\n\n" .
@@ -620,7 +653,8 @@ class PagoRedirectController extends Controller
                 "Número de Orden: {$pagoCompra->id_pago_compra}\n" .
                 "Fecha: {$fecha}\n" .
                 "Estatus de Transacción: Aprobado\n" .
-                "Código de Autorización: " . ($azulParams['AuthorizationCode'] ?? 'N/A') . "\n\n" .
+                "Código de Autorización: " . ($azulParams['AuthorizationCode'] ?? 'N/A') . "\n" .
+                $fiscalText . "\n" .
                 "Detalle de la Compra:\n" .
                 $itemsText . "\n" .
                 $breakdownText . "\n" .

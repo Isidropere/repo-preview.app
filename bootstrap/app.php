@@ -26,6 +26,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'pago/*',
             'talento/pago/*',
             'negociaciones/pago/*',
+            'fe/*',
             'logout',
         ]);
     })
@@ -61,8 +62,8 @@ return Application::configure(basePath: dirname(__DIR__))
                 return redirect()->route('login')->with('message', 'Tu sesión expiró. Por favor inicia sesión nuevamente.');
             }
 
-            // If request expects JSON or is API, let default JSON handler run
-            if ($request->expectsJson() || $request->is('api/*')) {
+            // If request expects JSON or is API / DGII FE reception endpoint, let default JSON handler run
+            if ($request->expectsJson() || $request->is('api/*') || $request->is('fe/*')) {
                 return;
             }
 

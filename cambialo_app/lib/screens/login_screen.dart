@@ -1,6 +1,8 @@
+import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import '../core/api_client.dart';
 import '../core/auth_service.dart';
 import '../core/analytics_service.dart';
@@ -23,6 +25,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _loading     = false;
   bool _remember    = false;
   bool _obscurePass = true;
+  bool _supportsAppleSignIn = false;
   String? _error;
   static final GoogleSignIn _googleSignIn = GoogleSignIn(
     clientId: kIsWeb ? '888336739336-ti3q4e2ejj4tuf6voeb36bbh5e2fua40.apps.googleusercontent.com' : null,
@@ -34,6 +37,20 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     AnalyticsService.trackEvent('login_page_view');
+    _checkAppleSignIn();
+  }
+
+  Future<void> _checkAppleSignIn() async {
+    try {
+      if (!kIsWeb && (Platform.isIOS || Platform.isMacOS)) {
+        final available = await SignInWithApple.isAvailable();
+        if (mounted) {
+          setState(() => _supportsAppleSignIn = available);
+        }
+      }
+    } catch (_) {
+      // Ignorar si no está soportado en la plataforma actual
+    }
   }
 
   Future<void> _login() async {
@@ -115,6 +132,51 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _loginApple() async {
+    if (_loading) return;
+    setState(() { _loading = true; _error = null; });
+
+    try {
+      final credential = await SignInWithApple.getAppleIDCredential(
+        scopes: [
+          AppleIDAuthorizationScopes.email,
+          AppleIDAuthorizationScopes.fullName,
+        ],
+      );
+
+      final String appleId = credential.userIdentifier ?? '';
+      final String email = credential.email ?? '';
+      final String firstName = credential.givenName ?? '';
+      final String lastName = credential.familyName ?? '';
+
+      final Map<String, dynamic> selectedAccount = {
+        'apple_id': appleId,
+        'email': email,
+        'nombres': firstName,
+        'apellidos': lastName,
+      };
+
+      final result = await AuthService.loginWithApple(selectedAccount);
+      setState(() => _loading = false);
+
+      if (result['success']) {
+        AnalyticsService.trackEvent('login_success', params: {'method': 'apple'});
+        if (!mounted) return;
+        Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const MainScreen()),
+          (_) => false,
+        );
+      } else {
+        setState(() => _error = result['message']);
+      }
+    } catch (e) {
+      setState(() {
+        _loading = false;
+        _error = 'Error de inicio de sesión con Apple: $e';
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final double screenHeight = MediaQuery.of(context).size.height;
@@ -172,7 +234,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          Text(
+                          const Text(
                             '¡Cámbialo! Lo que tienes por lo que deseas',
                             style: TextStyle(
                               fontSize: 14,
@@ -394,21 +456,63 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               const SizedBox(height: 20),
 
-                              // Social Google button
-                              OutlinedButton.icon(
-                                onPressed: _loading ? null : _loginGoogle,
-                                icon: _googleIcon(),
-                                label: const Text(
-                                  'Google',
-                                  style: TextStyle(color: kTextDark, fontSize: 14, fontWeight: FontWeight.w600),
+                              // Social buttons (Google and Apple)
+                              if (_supportsAppleSignIn)
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: OutlinedButton.icon(
+                                        onPressed: _loading ? null : _loginGoogle,
+                                        icon: _googleIcon(),
+                                        label: const Text(
+                                          'Google',
+                                          style: TextStyle(color: kTextDark, fontSize: 14, fontWeight: FontWeight.w600),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          side: BorderSide(color: Colors.grey.shade200),
+                                          padding: const EdgeInsets.symmetric(vertical: 14),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                          backgroundColor: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: OutlinedButton.icon(
+                                        onPressed: _loading ? null : _loginApple,
+                                        icon: const Icon(Icons.apple, color: Colors.black, size: 22),
+                                        label: const Text(
+                                          'Apple',
+                                          style: TextStyle(color: kTextDark, fontSize: 14, fontWeight: FontWeight.w600),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          side: BorderSide(color: Colors.grey.shade200),
+                                          padding: const EdgeInsets.symmetric(vertical: 14),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                          backgroundColor: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              else
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton.icon(
+                                    onPressed: _loading ? null : _loginGoogle,
+                                    icon: _googleIcon(),
+                                    label: const Text(
+                                      'Google',
+                                      style: TextStyle(color: kTextDark, fontSize: 14, fontWeight: FontWeight.w600),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      side: BorderSide(color: Colors.grey.shade200),
+                                      padding: const EdgeInsets.symmetric(vertical: 14),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                      backgroundColor: Colors.white,
+                                    ),
+                                  ),
                                 ),
-                                style: OutlinedButton.styleFrom(
-                                  side: BorderSide(color: Colors.grey.shade200),
-                                  padding: const EdgeInsets.symmetric(vertical: 14),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  backgroundColor: Colors.white,
-                                ),
-                              ),
                             ],
                           ),
                         ),
@@ -419,7 +523,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Text(
+                          const Text(
                             '¿No tienes una cuenta? ',
                             style: TextStyle(fontSize: 14, color: kTextGray, fontWeight: FontWeight.w500),
                           ),

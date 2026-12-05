@@ -151,8 +151,7 @@ class _SolicitudCard extends StatelessWidget {
     final item = solicitud['item'] ?? {};
     final itemName = item['item'] ?? 'Servicio';
     final fechaServicio = solicitud['fecha_servicio'] != null ? solicitud['fecha_servicio'].toString().split('T')[0] : '';
-    final monto = solicitud['monto_total'] ?? 0;
-    
+
     // Ubicación (Comprador)
     final direcciones = comprador['direcciones'] as List? ?? [];
     String ubicacion = 'No especificada';
@@ -177,7 +176,10 @@ class _SolicitudCard extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Expanded(child: Text(itemName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
-                Text('RD\$ $monto', style: const TextStyle(fontSize: 16, color: kPrimary, fontWeight: FontWeight.bold)),
+                Text(
+                  item['valor'] != null ? 'Sin cobro (Ref. RD\$ ${item['valor']})' : 'Sin cobro (RD\$ 0)',
+                  style: const TextStyle(fontSize: 12, color: Colors.green, fontWeight: FontWeight.bold),
+                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -227,7 +229,7 @@ class _SolicitudCard extends StatelessWidget {
                         backgroundColor: Colors.green,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
-                      child: const Text('Aprobar', style: TextStyle(color: Colors.white)),
+                      child: const Text('Aprobar y Procesar', style: TextStyle(color: Colors.white)),
                     ),
                   ),
                 ],

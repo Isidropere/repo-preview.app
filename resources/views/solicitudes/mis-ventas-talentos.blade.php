@@ -117,7 +117,7 @@ function accionSolicitud(id, accion, cardEl) {
             var badgeEl = cardEl.querySelector('.estado-badge');
             if (badgeEl) {
                 if (accion === 'aprobar') {
-                    badgeEl.textContent = 'Aprobada';
+                    badgeEl.textContent = 'Aprobada / Procesada';
                     badgeEl.style.cssText = 'background:#d1fae5;color:#065f46;font-size:0.7rem;font-weight:700;padding:3px 10px;border-radius:999px;flex-shrink:0;';
                 } else {
                     badgeEl.textContent = 'Rechazada';

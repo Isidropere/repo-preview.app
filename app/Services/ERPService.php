@@ -11,6 +11,7 @@ use App\Models\PagoCompra;
 use App\Models\PagoItem;
 use App\Models\CajaSesion;
 use App\Models\CajaTransaccion;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -49,41 +50,11 @@ class ERPService
     }
 
     /**
-     * Reversa el asiento contable de la venta.
+     * Reversa el asiento contable de la venta separando ingresos, envío e impuestos.
      */
     private function revertirAsientoContable(PagoCompra $pagoCompra)
     {
-        $asiento = ContDiario::create([
-            'fecha'           => now(),
-            'concepto'        => "Reversión por cancelación de venta - Orden #{$pagoCompra->id_pago_compra}",
-            'total_debe'      => $pagoCompra->total,
-            'total_haber'     => $pagoCompra->total,
-            'referencia_tipo' => 'pago_compra',
-            'referencia_id'   => $pagoCompra->id_pago_compra,
-            'estado'          => 'asentado',
-            'id_usuario_crea' => auth()->id() ?? 1,
-        ]);
-
-        $ctaBanco   = ContCuenta::where('codigo', '1.1.01.02')->first(); // Banco Operativo
-        $ctaIngreso = ContCuenta::where('codigo', '4.1')->first();      // Ingresos por Ventas
-
-        if ($ctaBanco && $ctaIngreso) {
-            // DEBE: Ingresos (Disminuye el ingreso)
-            ContDiarioDetalle::create([
-                'id_diario' => $asiento->id,
-                'id_cuenta' => $ctaIngreso->id,
-                'debe'      => $pagoCompra->total,
-                'haber'     => 0,
-            ]);
-
-            // HABER: Banco (Disminuye el activo)
-            ContDiarioDetalle::create([
-                'id_diario' => $asiento->id,
-                'id_cuenta' => $ctaBanco->id,
-                'debe'      => 0,
-                'haber'     => $pagoCompra->total,
-            ]);
-        }
+        $this->registrarAsientoVenta($pagoCompra, true);
     }
 
     /**
@@ -133,44 +104,171 @@ class ERPService
 
 
     /**
-     * Genera el asiento contable de la venta (Partida Doble).
-     * Bancos vs Ingresos por Ventas
+     * Crea o re-sincroniza el asiento contable de una venta existente sin alterar sesiones de caja históricas.
+     */
+    public function sincronizarAsientoVenta(PagoCompra $pagoCompra, bool $incluirReversion = false): void
+    {
+        DB::transaction(function () use ($pagoCompra, $incluirReversion) {
+            ContDiario::where('referencia_tipo', 'pago_compra')
+                ->where('referencia_id', $pagoCompra->id_pago_compra)
+                ->delete();
+
+            $fecha = $pagoCompra->fecha ?? now();
+            $this->registrarAsientoVenta($pagoCompra, false, $fecha);
+
+            if ($incluirReversion) {
+                $this->registrarAsientoVenta($pagoCompra, true, $fecha);
+            }
+        });
+    }
+
+    /**
+     * Genera el asiento contable de la venta (Partida Doble), separando:
+     * - Ingresos netos por ventas/servicios (4.1 / 4.2)
+     * - Ingresos por envíos (4.3)
+     * - Pasivos fiscales DGII: ITBIS por pagar (2.1.02) / ISR retenido por pagar (2.1.03)
      */
     private function generarAsientoContable(PagoCompra $pagoCompra)
     {
-        // 1. Crear encabezado del asiento
+        $this->registrarAsientoVenta($pagoCompra, false);
+    }
+
+    /**
+     * Registra un asiento de venta o su reversión con partida doble cuadrada al centavo.
+     */
+    private function registrarAsientoVenta(PagoCompra $pagoCompra, bool $esReversion, $fechaAsiento = null): void
+    {
+        $total = round((float) ($pagoCompra->total ?? 0), 2);
+        if ($total <= 0) {
+            return;
+        }
+
+        $ctaBanco = ContCuenta::where('codigo', '1.1.01.02')->first();
+        if (!$ctaBanco) {
+            return;
+        }
+
+        $pagoCompra->load(['pagoItems.item.categoria', 'carrito']);
+
+        $impuestosTotal = min($total, max(0.0, round((float) ($pagoCompra->impuestos ?? 0), 2)));
+        $envio = min(max(0.0, round($total - $impuestosTotal, 2)), max(0.0, round((float) ($pagoCompra->costo_envio ?? 0), 2)));
+        $ingresoNeto = round($total - $impuestosTotal - $envio, 2);
+
+        $esSoloServicios = $pagoCompra->esSoloServicios();
+        $ctaVenta = $esSoloServicios
+            ? (ContCuenta::where('codigo', '4.2')->first() ?? ContCuenta::where('codigo', '4.1')->first())
+            : ContCuenta::where('codigo', '4.1')->first();
+
+        if (!$ctaVenta) {
+            return;
+        }
+
+        $ctaEnvio = $envio > 0
+            ? ($this->obtenerOCrearCuentaContable('4.3', 'INGRESOS POR ENVÍOS', 'ingreso', '4', 2) ?? $ctaVenta)
+            : null;
+
+        $impuestosDesglose = $this->desglosarImpuestosOrden($pagoCompra, $impuestosTotal);
+        $lineasPorCuenta = [];
+
+        $acumular = static function (array &$mapa, ContCuenta $cuenta, float $monto): void {
+            if ($monto <= 0) {
+                return;
+            }
+            if (!isset($mapa[$cuenta->id])) {
+                $mapa[$cuenta->id] = ['cuenta' => $cuenta, 'monto' => 0.0];
+            }
+            $mapa[$cuenta->id]['monto'] = round($mapa[$cuenta->id]['monto'] + $monto, 2);
+        };
+
+        $acumular($lineasPorCuenta, $ctaVenta, $ingresoNeto);
+        if ($envio > 0 && $ctaEnvio) {
+            $acumular($lineasPorCuenta, $ctaEnvio, $envio);
+        }
+        if ($impuestosDesglose['itbis'] > 0) {
+            $ctaItbis = $this->obtenerOCrearCuentaContable('2.1.02', 'ITBIS POR PAGAR (DGII)', 'pasivo', '2.1', 3) ?? $ctaVenta;
+            $acumular($lineasPorCuenta, $ctaItbis, $impuestosDesglose['itbis']);
+        }
+        if ($impuestosDesglose['isr'] > 0) {
+            $ctaIsr = $this->obtenerOCrearCuentaContable('2.1.03', 'ISR RETENIDO POR PAGAR (DGII)', 'pasivo', '2.1', 3) ?? $ctaVenta;
+            $acumular($lineasPorCuenta, $ctaIsr, $impuestosDesglose['isr']);
+        }
+
+        $concepto = $esReversion
+            ? "Reversión por cancelación de venta - Orden #{$pagoCompra->id_pago_compra}"
+            : "Venta de productos/servicios - Orden #{$pagoCompra->id_pago_compra}";
+
         $asiento = ContDiario::create([
-            'fecha'           => now(),
-            'concepto'        => "Venta de productos/servicios - Orden #{$pagoCompra->id_pago_compra}",
-            'total_debe'      => $pagoCompra->total,
-            'total_haber'     => $pagoCompra->total,
+            'fecha'           => $fechaAsiento ?? now(),
+            'concepto'        => $concepto,
+            'total_debe'      => $total,
+            'total_haber'     => $total,
             'referencia_tipo' => 'pago_compra',
             'referencia_id'   => $pagoCompra->id_pago_compra,
             'estado'          => 'asentado',
-            'id_usuario_crea' => auth()->id() ?? 1,
+            'id_usuario_crea' => $this->resolverUsuarioCreaId($pagoCompra->carrito?->id_user),
         ]);
 
-        // 2. Buscar cuentas (Basado en el Seeder)
-        $ctaBanco   = ContCuenta::where('codigo', '1.1.01.02')->first(); // Banco Operativo
-        $ctaIngreso = ContCuenta::where('codigo', '4.1')->first();      // Ingresos por Ventas
+        ContDiarioDetalle::create([
+            'id_diario' => $asiento->id,
+            'id_cuenta' => $ctaBanco->id,
+            'debe'      => $esReversion ? 0 : $total,
+            'haber'     => $esReversion ? $total : 0,
+        ]);
 
-        if ($ctaBanco && $ctaIngreso) {
-            // DEBE: Banco (Activo aumenta)
+        foreach ($lineasPorCuenta as $linea) {
             ContDiarioDetalle::create([
                 'id_diario' => $asiento->id,
-                'id_cuenta' => $ctaBanco->id,
-                'debe'      => $pagoCompra->total,
-                'haber'     => 0,
-            ]);
-
-            // HABER: Ingresos (Ingreso aumenta)
-            ContDiarioDetalle::create([
-                'id_diario' => $asiento->id,
-                'id_cuenta' => $ctaIngreso->id,
-                'debe'      => 0,
-                'haber'     => $pagoCompra->total,
+                'id_cuenta' => $linea['cuenta']->id,
+                'debe'      => $esReversion ? $linea['monto'] : 0,
+                'haber'     => $esReversion ? 0 : $linea['monto'],
             ]);
         }
+    }
+
+    /**
+     * Asigna los impuestos cobrados a ITBIS (sin retención ISR).
+     *
+     * @return array{itbis: float, isr: float}
+     */
+    private function desglosarImpuestosOrden(PagoCompra $pagoCompra, float $impuestosTotal): array
+    {
+        if ($impuestosTotal <= 0) {
+            return ['itbis' => 0.0, 'isr' => 0.0];
+        }
+
+        return ['itbis' => $impuestosTotal, 'isr' => 0.0];
+    }
+
+    /**
+     * Obtiene o crea una subcuenta necesaria para la automatización contable.
+     */
+    private function obtenerOCrearCuentaContable(string $codigo, string $nombre, string $tipo, string $codigoPadre, int $nivel): ?ContCuenta
+    {
+        return ContCuenta::firstOrCreate(
+            ['codigo' => $codigo],
+            [
+                'nombre'             => $nombre,
+                'tipo'               => $tipo,
+                'nivel'              => $nivel,
+                'id_padre'           => ContCuenta::where('codigo', $codigoPadre)->value('id'),
+                'permite_movimiento' => true,
+            ]
+        );
+    }
+
+    /**
+     * Resuelve un ID de usuario válido existente en la tabla users para cumplir FK en CLI / IPN.
+     */
+    private function resolverUsuarioCreaId(?int $fallbackUserId = null): int
+    {
+        if (auth()->id()) {
+            return (int) auth()->id();
+        }
+        if ($fallbackUserId && User::where('id', $fallbackUserId)->exists()) {
+            return $fallbackUserId;
+        }
+
+        return (int) (User::where('isAdmin', 1)->value('id') ?? User::value('id') ?? 1);
     }
 
     /**
@@ -314,30 +412,54 @@ class ERPService
     {
         try {
             DB::transaction(function () use ($pagoTalento) {
+                $total = round((float) $pagoTalento->monto_pagado, 2);
+                if ($total <= 0) {
+                    return;
+                }
+
+                $impuestos = round(min($total, max(0.0, (float) ($pagoTalento->impuestos ?? 0))), 2);
+                $subtotal = (float) ($pagoTalento->subtotal ?? 0) > 0
+                    ? round((float) $pagoTalento->subtotal, 2)
+                    : round($total - $impuestos, 2);
+
+                // Garantizar cuadre exacto Debe = Haber
+                if (round($subtotal + $impuestos, 2) !== $total) {
+                    $subtotal = round($total - $impuestos, 2);
+                }
+
                 // Asiento Contable
                 $asiento = ContDiario::create([
                     'fecha'           => now(),
                     'concepto'        => "Cobro por registro de Talento - Transacción #{$pagoTalento->transaction_id}",
-                    'total_debe'      => $pagoTalento->monto_pagado,
-                    'total_haber'     => $pagoTalento->monto_pagado,
+                    'total_debe'      => $total,
+                    'total_haber'     => $total,
                     'referencia_tipo' => 'pago_registro_talento',
                     'referencia_id'   => $pagoTalento->id,
                     'estado'          => 'asentado',
-                    'id_usuario_crea' => $pagoTalento->id_user ?? auth()->id() ?? 1,
+                    'id_usuario_crea' => $this->resolverUsuarioCreaId($pagoTalento->id_user),
                 ]);
 
                 $ctaBanco   = ContCuenta::where('codigo', '1.1.01.02')->first(); // Banco
-                $ctaIngreso = ContCuenta::where('codigo', '4.2')->first();      // Ingresos por Servicios
+                $ctaIngreso = $this->obtenerOCrearCuentaContable('4.2', 'INGRESOS POR SERVICIOS', 'ingreso', '4', 2);
 
                 if ($ctaBanco && $ctaIngreso) {
                     ContDiarioDetalle::create([
                         'id_diario' => $asiento->id, 'id_cuenta' => $ctaBanco->id,
-                        'debe' => $pagoTalento->monto_pagado, 'haber' => 0,
+                        'debe' => $total, 'haber' => 0,
                     ]);
-                    ContDiarioDetalle::create([
-                        'id_diario' => $asiento->id, 'id_cuenta' => $ctaIngreso->id,
-                        'debe' => 0, 'haber' => $pagoTalento->monto_pagado,
-                    ]);
+                    if ($subtotal > 0) {
+                        ContDiarioDetalle::create([
+                            'id_diario' => $asiento->id, 'id_cuenta' => $ctaIngreso->id,
+                            'debe' => 0, 'haber' => $subtotal,
+                        ]);
+                    }
+                    if ($impuestos > 0) {
+                        $ctaItbis = $this->obtenerOCrearCuentaContable('2.1.02', 'ITBIS POR PAGAR (DGII)', 'pasivo', '2.1', 3) ?? $ctaIngreso;
+                        ContDiarioDetalle::create([
+                            'id_diario' => $asiento->id, 'id_cuenta' => $ctaItbis->id,
+                            'debe' => 0, 'haber' => $impuestos,
+                        ]);
+                    }
                 }
 
                 // Caja
@@ -369,39 +491,43 @@ class ERPService
             if ($pagoEnvio->tipo_pago !== 'tarjeta' || $pagoEnvio->monto <= 0) return;
 
             DB::transaction(function () use ($pagoEnvio) {
-                // Asiento Contable
+                $total = round((float) $pagoEnvio->monto, 2);
+                $impuestos = min($total, max(0.0, round((float) ($pagoEnvio->impuestos ?? 0), 2)));
+                $ingresoEnvio = round($total - $impuestos, 2);
+
+                // Asiento Contable (separando ingreso neto por envío e ITBIS por pagar DGII)
                 $asiento = ContDiario::create([
                     'fecha'           => now(),
                     'concepto'        => "Cobro por envío de intercambio #{$pagoEnvio->id_negociacion}",
-                    'total_debe'      => $pagoEnvio->monto,
-                    'total_haber'     => $pagoEnvio->monto,
+                    'total_debe'      => $total,
+                    'total_haber'     => $total,
                     'referencia_tipo' => 'pago_envio_intercambio',
                     'referencia_id'   => $pagoEnvio->id,
                     'estado'          => 'asentado',
-                    'id_usuario_crea' => $pagoEnvio->id_user ?? auth()->id() ?? 1,
+                    'id_usuario_crea' => $this->resolverUsuarioCreaId($pagoEnvio->id_user),
                 ]);
 
                 $ctaBanco   = ContCuenta::where('codigo', '1.1.01.02')->first();
-                $ctaIngreso = ContCuenta::firstOrCreate(
-                    ['codigo' => '4.3'],
-                    [
-                        'nombre' => 'INGRESOS POR ENVÍOS',
-                        'tipo' => 'ingreso',
-                        'nivel' => 2,
-                        'id_padre' => ContCuenta::where('codigo', '4')->value('id'),
-                        'permite_movimiento' => true
-                    ]
-                );
+                $ctaIngreso = $this->obtenerOCrearCuentaContable('4.3', 'INGRESOS POR ENVÍOS', 'ingreso', '4', 2);
 
                 if ($ctaBanco && $ctaIngreso) {
                     ContDiarioDetalle::create([
                         'id_diario' => $asiento->id, 'id_cuenta' => $ctaBanco->id,
-                        'debe' => $pagoEnvio->monto, 'haber' => 0,
+                        'debe' => $total, 'haber' => 0,
                     ]);
-                    ContDiarioDetalle::create([
-                        'id_diario' => $asiento->id, 'id_cuenta' => $ctaIngreso->id,
-                        'debe' => 0, 'haber' => $pagoEnvio->monto,
-                    ]);
+                    if ($ingresoEnvio > 0) {
+                        ContDiarioDetalle::create([
+                            'id_diario' => $asiento->id, 'id_cuenta' => $ctaIngreso->id,
+                            'debe' => 0, 'haber' => $ingresoEnvio,
+                        ]);
+                    }
+                    if ($impuestos > 0) {
+                        $ctaItbis = $this->obtenerOCrearCuentaContable('2.1.02', 'ITBIS POR PAGAR (DGII)', 'pasivo', '2.1', 3) ?? $ctaIngreso;
+                        ContDiarioDetalle::create([
+                            'id_diario' => $asiento->id, 'id_cuenta' => $ctaItbis->id,
+                            'debe' => 0, 'haber' => $impuestos,
+                        ]);
+                    }
                 }
 
                 // Caja
@@ -410,12 +536,12 @@ class ERPService
                     CajaTransaccion::create([
                         'id_sesion'       => $sesion->id,
                         'tipo'            => 'ingreso',
-                        'monto'           => $pagoEnvio->monto,
+                        'monto'           => $total,
                         'concepto'        => "Envío de Intercambio #{$pagoEnvio->id_negociacion}",
                         'referencia_tipo' => 'pago_envio_intercambio',
                         'referencia_id'   => $pagoEnvio->id,
                     ]);
-                    $sesion->increment('monto_final_esperado', $pagoEnvio->monto);
+                    $sesion->increment('monto_final_esperado', $total);
                 }
             });
         } catch (\Exception $e) {

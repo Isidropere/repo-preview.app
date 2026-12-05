@@ -96,7 +96,7 @@ class TestComplexFlowsCommand extends Command
             ]);
 
             Direcciones::firstOrCreate(['id_user' => $users[$i]->id], [
-                'id_provincia' => 1, 'id_municipio' => 1, 'calle' => "Calle Principal $i",
+                'id_provincia' => '01', 'id_municipio' => '01-01', 'calle' => "Calle Principal $i",
                 'numero' => "$i", 'sector' => 'Centro', 'codigo_postal' => '10101'
             ]);
         }
@@ -142,19 +142,38 @@ class TestComplexFlowsCommand extends Command
         $itemAComprar = collect($items[2])->firstWhere('tipo_trans', '!=', 2);
         
         // Simular un Carrito para la compra
-        $carrito = Carrito::firstOrCreate(['id_user' => $users[1]->id], ['tipo' => 'venta']);
+        $esServicio = (int) $itemAComprar->id_categoria_item === 29;
+        $carrito = Carrito::create([
+            'id_user' => $users[1]->id,
+            'tipo'    => $esServicio ? 'servicio' : 'producto',
+        ]);
+        ItemIntencionCompra::create([
+            'id_carrito'      => $carrito->id_carrito,
+            'id_item'         => $itemAComprar->id_item,
+            'cantidad'        => 1,
+            'es_seleccionado' => 1,
+            'descuento'       => 0,
+        ]);
 
         // Crear tarjeta de prueba
-        $tarjeta = TarjetaPago::firstOrCreate(['id_tarjeta' => (string) Str::uuid()], [
-            'tipo_tarjeta' => 'Visa',
-            'banco_tarjeta' => 'Banreservas',
-            'mes_expiracion' => '12',
-            TarjetaPago::COL_ANIO => '2030',
-            'estatus' => '1',
-            'last4' => '4242',
-            'nombre_titular' => 'Usuario 1',
+        $tarjeta = TarjetaPago::firstOrCreate([
             'id_user' => $users[1]->id,
+            'last4'   => '4242',
+        ], [
+            'id_tarjeta'            => (string) Str::uuid(),
+            'tipo_tarjeta'          => 'Visa',
+            'banco_tarjeta'         => 'Banreservas',
+            'mes_expiracion'        => '12',
+            TarjetaPago::COL_ANIO   => '2030',
+            'estatus'               => '1',
+            'nombre_titular'        => 'Usuario 1',
+            'id_user'               => $users[1]->id,
         ]);
+
+        $tasaImp = $esServicio ? 0.10 : 0.18;
+        $impuestos = round((float) $itemAComprar->valor * $tasaImp, 2);
+        $envio = $esServicio ? 0.00 : 326.40;
+        $total = round((float) $itemAComprar->valor + $impuestos + $envio, 2);
 
         // Simular un PagoCompra (Checkout)
         $pago = new PagoCompra();
@@ -163,21 +182,34 @@ class TestComplexFlowsCommand extends Command
         $pago->id_tarjeta = $tarjeta->id_tarjeta;
         $pago->estatus = 'aprobado';
         $pago->id_proveedor_pago = 1;
+        $pago->autorizacion_pago = 'OK' . rand(1000, 9999);
         $pago->transaction_id = 'TRANS-' . rand(1000, 9999);
-        $pago->total = $itemAComprar->valor;
+        $pago->tipo_comprobante = 'E32';
+        $pago->impuestos = $impuestos;
+        $pago->costo_envio = $envio;
+        $pago->total = $total;
         $pago->cantidad_items = 1;
         $pago->id_direccion = Direcciones::where('id_user', $users[1]->id)->first()->id_direccion;
         $pago->save();
 
         // Simular PagoItem (Detalle)
         PagoItem::create([
-            'id_pago_compra' => $pago->id_pago_compra,
-            'id_item' => $itemAComprar->id_item,
-            'nombre_item' => $itemAComprar->item,
+            'id_pago_compra'  => $pago->id_pago_compra,
+            'id_item'         => $itemAComprar->id_item,
+            'nombre_item'     => $itemAComprar->item,
             'precio_unitario' => $itemAComprar->valor,
-            'cantidad' => 1,
-            'subtotal' => $itemAComprar->valor,
-            'imagen_url' => 'http://example.com/item.png',
+            'cantidad'        => 1,
+            'descuento'       => 0,
+            'subtotal'        => $itemAComprar->valor,
+            'imagen_url'      => 'http://example.com/item.png',
+        ]);
+
+        \App\Models\CompraTrazabilidad::create([
+            'id_pago_compra'  => $pago->id_pago_compra,
+            'estado_anterior' => null,
+            'estado_nuevo'    => 'aprobado',
+            'nota'            => 'Pago aprobado en simulación completa.',
+            'id_admin'        => null,
         ]);
 
         // Disparar ERP para hacer el asiento contable de Venta

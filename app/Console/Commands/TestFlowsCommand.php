@@ -42,7 +42,7 @@ class TestFlowsCommand extends Command
             
             // Give them a dummy address
             Direcciones::firstOrCreate(['id_user' => $users[$i]->id], [
-                'id_provincia' => 1, 'id_municipio' => 1, 'calle' => "Calle Falsa",
+                'id_provincia' => '01', 'id_municipio' => '01-01', 'calle' => "Calle Falsa",
                 'numero' => "123", 'sector' => 'Sector', 'codigo_postal' => '10000',
                 'referencia' => 'Al lado de la prueba'
             ]);
@@ -78,14 +78,48 @@ class TestFlowsCommand extends Command
             $carrito = Carrito::create(['id_user' => $users[3]->id]);
             ItemIntencionCompra::create(['id_carrito' => $carrito->id_carrito, 'id_item' => $itemVenta->id_item, 'cantidad' => 1, 'es_seleccionado' => 1, 'descuento' => 0]);
             
+            $tarjeta = \App\Models\TarjetaPago::firstOrCreate(
+                ['id_user' => $users[3]->id, 'last4' => '4242'],
+                [
+                    'id_tarjeta'       => (string) Str::uuid(),
+                    'tipo_tarjeta'     => 'Visa',
+                    'banco_tarjeta'    => 'Banreservas',
+                    'mes_expiracion'   => 12,
+                    \App\Models\TarjetaPago::COL_ANIO => 2030,
+                    'estatus'          => 1,
+                    'nombre_titular'   => 'Test User3',
+                ]
+            );
+
+            $impuestos = round($itemVenta->valor * 0.18, 2);
+            $envio = 150.00;
+            $total = round($itemVenta->valor + $impuestos + $envio, 2);
+
             // Create PagoCompra (simulate checkout success)
             $pagoCompra = PagoCompra::create([
-                'id_carrito' => $carrito->id_carrito,
-                'sub_total' => 500, 'total' => 500, 'itbis' => 0,
-                'monto_envio' => 150, 'estatus' => 'pendiente',
-                'id_direccion' => $users[3]->direcciones()->first()->id_direccion,
-                'id_tipo_pago' => 1, 'reference' => Str::random(10),
-                'id_tarjeta' => 1, 'id_proveedor_pago' => 1
+                'id_pago_compra'    => (string) Str::uuid(),
+                'id_carrito'        => $carrito->id_carrito,
+                'estatus'           => 'pendiente',
+                'id_direccion'      => $users[3]->direcciones()->first()->id_direccion,
+                'id_tarjeta'        => $tarjeta->id_tarjeta,
+                'id_proveedor_pago' => 1,
+                'autorizacion_pago' => 'OK' . strtoupper(Str::random(4)),
+                'transaction_id'    => 'TRANS-' . rand(10000, 99999),
+                'tipo_comprobante'  => 'E32',
+                'cantidad_items'    => 1,
+                'impuestos'         => $impuestos,
+                'costo_envio'       => $envio,
+                'total'             => $total,
+            ]);
+
+            \App\Models\PagoItem::create([
+                'id_pago_compra'  => $pagoCompra->id_pago_compra,
+                'id_item'         => $itemVenta->id_item,
+                'nombre_item'     => $itemVenta->item,
+                'precio_unitario' => $itemVenta->valor,
+                'cantidad'        => 1,
+                'descuento'       => 0,
+                'subtotal'        => $itemVenta->valor,
             ]);
             $this->info("   Purchase created. ID: {$pagoCompra->id_pago_compra}");
             

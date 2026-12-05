@@ -457,16 +457,18 @@ class ERPController extends Controller
     public function historialTransacciones(Request $request)
     {
         $request->validate([
-            'tab'         => 'nullable|string|in:ventas,intercambios',
-            'buscar'      => 'nullable|string|max:100',
-            'fecha_desde' => 'nullable|date',
-            'fecha_hasta' => 'nullable|date',
-            'estatus'     => 'nullable|string|max:50',
+            'tab'              => 'nullable|string|in:ventas,intercambios',
+            'buscar'           => 'nullable|string|max:100',
+            'fecha_desde'      => 'nullable|date',
+            'fecha_hasta'      => 'nullable|date',
+            'estatus'          => 'nullable|string|max:50',
+            'tipo_comprobante' => 'nullable|in:E31,E32',
         ]);
 
         $tab = $request->get('tab', 'ventas');
         $buscar = $request->get('buscar');
         $estatus = $request->get('estatus');
+        $tipoComprobante = $request->get('tipo_comprobante');
 
         // Ventas completadas/procesadas (aprobado, enviado, entregado)
         $ventasQuery = PagoCompra::whereIn('estatus', ['aprobado', 'enviado', 'entregado'])
@@ -482,6 +484,13 @@ class ERPController extends Controller
             }
         }
 
+        if ($request->filled('tipo_comprobante')) {
+            $ventasQuery->where('tipo_comprobante', $tipoComprobante);
+            if ($tipoComprobante === 'E31') {
+                $talentoQuery->where('id', -1);
+            }
+        }
+
         if ($request->filled('fecha_desde')) {
             $ventasQuery->whereDate('fecha', '>=', $request->fecha_desde);
             $talentoQuery->whereDate('created_at', '>=', $request->fecha_desde);
@@ -494,6 +503,10 @@ class ERPController extends Controller
         if ($tab === 'ventas' && $buscar) {
             $ventasQuery->where(fn($q) => $q
                 ->where('id_pago_compra', 'like', "%$buscar%")
+                ->orWhere('rnc_cliente', 'like', "%$buscar%")
+                ->orWhere('razon_social', 'like', "%$buscar%")
+                ->orWhere('ncf', 'like', "%$buscar%")
+                ->orWhere('autorizacion_pago', 'like', "%$buscar%")
                 ->orWhereHas('carrito.usuario', fn($q2) => $q2
                     ->where('nombres', 'like', "%$buscar%")
                     ->orWhere('email', 'like', "%$buscar%")));
@@ -505,59 +518,14 @@ class ERPController extends Controller
                 ->orWhereHas('user', fn($q2) => $q2
                     ->where('nombres', 'like', "%$buscar%")
                     ->orWhere('email', 'like', "%$buscar%"))
-                ->orWhereHas('item', fn($q2) => $q2
+                ->orWhereHas('item', fn($q2) => $q
                     ->where('item', 'like', "%$buscar%")));
         }
 
         $ventasCol = $ventasQuery->get();
         $talentoCol = $talentoQuery->get();
 
-        $mappedTalentos = $talentoCol->map(function ($talento) {
-            $virtualPago = new PagoCompra();
-            $virtualPago->id_pago_compra = 'TAL-' . $talento->id_item . '-' . $talento->id;
-            $virtualPago->estatus = 'aprobado';
-            $virtualPago->total = (float) $talento->monto_pagado;
-            $virtualPago->fecha = $talento->created_at;
-            $virtualPago->is_talent_registration = true;
-            $virtualPago->talent_name = $talento->item?->item ?? 'Talento-Servicio';
-            $virtualPago->talent_id = $talento->id_item;
-            $virtualPago->user = $talento->user;
-
-            // Mock relation 'carrito' so that $pago->carrito->usuario works in views
-            $carrito = new \App\Models\Carrito();
-            $carrito->setRelation('usuario', $talento->user);
-            $virtualPago->setRelation('carrito', $carrito);
-
-            // Fetch logs_pagos payload
-            $log = \Illuminate\Support\Facades\DB::table('logs_pagos')
-                ->where('transaction_type', 'talento_approved')
-                ->where('is_success', true)
-                ->where(function($q) use ($talento) {
-                    $q->where('custom_order_id', 'like', 'TAL-' . $talento->id_item . '-%')
-                      ->orWhere('custom_order_id', 'like', '%' . $talento->transaction_id . '%')
-                      ->orWhere('response_payload', 'like', '%' . $talento->transaction_id . '%');
-                })
-                ->first();
-
-            if ($log && !empty($log->response_payload)) {
-                $payload = json_decode($log->response_payload, true);
-                if (is_array($payload)) {
-                    $virtualPago->azul_response_data = $payload;
-                }
-            } else {
-                if (!empty($talento->notas) && preg_match('/Código Autorización:\s*([A-Za-z0-9]+)/i', $talento->notas, $matches)) {
-                    $authCode = $matches[1];
-                    $virtualPago->azul_response_data = [
-                        'CardNumber' => 'xxxx-xxxx-xxxx-xxxx',
-                        'DataVaultBrand' => 'Tarjeta',
-                        'AuthorizationCode' => $authCode,
-                        'RRN' => $talento->transaction_id,
-                    ];
-                }
-            }
-
-            return $virtualPago;
-        });
+        $mappedTalentos = $talentoCol->map(fn(\App\Models\PagoRegistroTalento $talento) => $talento->toVirtualPagoCompra(true));
 
         $merged = $ventasCol->concat($mappedTalentos)->sortByDesc(function ($item) {
             return $item->fecha ? $item->fecha->timestamp : 0;
@@ -671,51 +639,7 @@ class ERPController extends Controller
             $ventasCol = $query->get();
             $talentoCol = $talentoQuery->get();
 
-            $mappedTalentos = $talentoCol->map(function ($talento) {
-                $virtualPago = new PagoCompra();
-                $virtualPago->id_pago_compra = 'TAL-' . $talento->id_item . '-' . $talento->id;
-                $virtualPago->estatus = 'aprobado';
-                $virtualPago->total = (float) $talento->monto_pagado;
-                $virtualPago->fecha = $talento->created_at;
-                $virtualPago->is_talent_registration = true;
-                $virtualPago->talent_name = $talento->item?->item ?? 'Talento-Servicio';
-                $virtualPago->talent_id = $talento->id_item;
-                $virtualPago->user = $talento->user;
-
-                $carrito = new \App\Models\Carrito();
-                $carrito->setRelation('usuario', $talento->user);
-                $virtualPago->setRelation('carrito', $carrito);
-
-                // Fetch logs_pagos payload
-                $log = \Illuminate\Support\Facades\DB::table('logs_pagos')
-                    ->where('transaction_type', 'talento_approved')
-                    ->where('is_success', true)
-                    ->where(function($q) use ($talento) {
-                        $q->where('custom_order_id', 'like', 'TAL-' . $talento->id_item . '-%')
-                          ->orWhere('custom_order_id', 'like', '%' . $talento->transaction_id . '%')
-                          ->orWhere('response_payload', 'like', '%' . $talento->transaction_id . '%');
-                    })
-                    ->first();
-
-                if ($log && !empty($log->response_payload)) {
-                    $payload = json_decode($log->response_payload, true);
-                    if (is_array($payload)) {
-                        $virtualPago->azul_response_data = $payload;
-                    }
-                } else {
-                    if (!empty($talento->notas) && preg_match('/Código Autorización:\s*([A-Za-z0-9]+)/i', $talento->notas, $matches)) {
-                        $authCode = $matches[1];
-                        $virtualPago->azul_response_data = [
-                            'CardNumber' => 'xxxx-xxxx-xxxx-xxxx',
-                            'DataVaultBrand' => 'Tarjeta',
-                            'AuthorizationCode' => $authCode,
-                            'RRN' => $talento->transaction_id,
-                        ];
-                    }
-                }
-
-                return $virtualPago;
-            });
+            $mappedTalentos = $talentoCol->map(fn(\App\Models\PagoRegistroTalento $talento) => $talento->toVirtualPagoCompra(true));
 
             $data = $ventasCol->concat($mappedTalentos)->sortByDesc(function ($item) {
                 return $item->fecha ? $item->fecha->timestamp : 0;
@@ -753,5 +677,236 @@ class ERPController extends Controller
         
         $filename = "reporte-{$tab}-erp-" . date('Ymd_His') . ".pdf";
         return $pdf->download($filename);
+    }
+
+    /**
+     * Exporta en CSV/Excel todas las órdenes aprobadas para digitar en el Facturador Gratuito de la DGII / Formato 607.
+     */
+    public function exportarReporteDgiiCsv(Request $request)
+    {
+        $request->validate([
+            'buscar'           => 'nullable|string|max:100',
+            'fecha_desde'      => 'nullable|date',
+            'fecha_hasta'      => 'nullable|date',
+            'estatus'          => 'nullable|string|max:50',
+            'tipo_comprobante' => 'nullable|in:E31,E32',
+        ]);
+
+        $buscar = $request->get('buscar');
+        $estatus = $request->get('estatus');
+        $tipoComprobante = $request->get('tipo_comprobante');
+        $fechaDesde = $request->get('fecha_desde');
+        $fechaHasta = $request->get('fecha_hasta');
+
+        $estadosValidos = ['aprobado', 'enviado', 'entregado'];
+        $ventasQuery = PagoCompra::whereIn('estatus', $estadosValidos)
+            ->with(['pagoItems.item.usuario', 'pagoItems.item.categoria', 'carrito.usuario']);
+
+        $talentoQuery = \App\Models\PagoRegistroTalento::where('estatus', 'aprobado')
+            ->with(['item', 'user']);
+
+        if ($estatus && in_array($estatus, $estadosValidos, true)) {
+            $ventasQuery->where('estatus', $estatus);
+            if ($estatus !== 'aprobado') {
+                $talentoQuery->where('id', -1);
+            }
+        }
+
+        if ($tipoComprobante) {
+            $ventasQuery->where('tipo_comprobante', $tipoComprobante);
+            if ($tipoComprobante === 'E31') {
+                $talentoQuery->where('id', -1);
+            }
+        }
+
+        if ($fechaDesde) {
+            $ventasQuery->whereDate('fecha', '>=', $fechaDesde);
+            $talentoQuery->whereDate('created_at', '>=', $fechaDesde);
+        }
+        if ($fechaHasta) {
+            $ventasQuery->whereDate('fecha', '<=', $fechaHasta);
+            $talentoQuery->whereDate('created_at', '<=', $fechaHasta);
+        }
+
+        if ($buscar) {
+            $ventasQuery->where(fn($q) => $q
+                ->where('id_pago_compra', 'like', "%$buscar%")
+                ->orWhere('rnc_cliente', 'like', "%$buscar%")
+                ->orWhere('razon_social', 'like', "%$buscar%")
+                ->orWhere('ncf', 'like', "%$buscar%")
+                ->orWhere('autorizacion_pago', 'like', "%$buscar%")
+                ->orWhereHas('carrito.usuario', fn($q2) => $q2
+                    ->where('nombres', 'like', "%$buscar%")
+                    ->orWhere('email', 'like', "%$buscar%")));
+
+            $talentoQuery->where(fn($q) => $q
+                ->where('transaction_id', 'like', "%$buscar%")
+                ->orWhere('id_item', 'like', "%$buscar%")
+                ->orWhereHas('user', fn($q2) => $q2
+                    ->where('nombres', 'like', "%$buscar%")
+                    ->orWhere('email', 'like', "%$buscar%"))
+                ->orWhereHas('item', fn($q2) => $q2
+                    ->where('item', 'like', "%$buscar%")));
+        }
+
+        $ventas = $ventasQuery->orderByDesc('fecha')->get();
+        $talentos = $talentoQuery->orderByDesc('created_at')->get();
+
+        // Precargar logs_pagos de Azul en una sola consulta para obtener RRN y AuthorizationCode
+        $orderIds = $ventas->pluck('id_pago_compra')->all();
+        $logsMap = [];
+        if (!empty($orderIds)) {
+            $logs = DB::table('logs_pagos')
+                ->whereIn('custom_order_id', $orderIds)
+                ->where('is_success', true)
+                ->whereIn('transaction_type', ['sale_approved', 'sale'])
+                ->get();
+            foreach ($logs as $log) {
+                if (!empty($log->response_payload)) {
+                    $decoded = json_decode($log->response_payload, true);
+                    if (is_array($decoded)) {
+                        $logsMap[$log->custom_order_id] = $decoded;
+                    }
+                }
+            }
+        }
+
+        $filename = 'reporte-fiscal-dgii-' . now('America/Santo_Domingo')->format('Ymd_His') . '.csv';
+
+        return response()->streamDownload(function () use ($ventas, $talentos, $logsMap) {
+            $handle = fopen('php://output', 'w');
+            // BOM UTF-8 para compatibilidad directa con Microsoft Excel
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, [
+                'Fecha y Hora Pago (RD)',
+                'ID Orden',
+                'Estado',
+                'Codigo Autorizacion Azul',
+                'Referencia Bancaria (RRN / AzulOrderId)',
+                'Subtotal Articulos (RD$)',
+                'ITBIS / ISR (RD$)',
+                'Costo Envio (RD$)',
+                'Total Cobrado Tarjeta (RD$)',
+                'Tipo Comprobante Solicitado',
+                'RNC / Cedula Comprador',
+                'Nombre / Razon Social Comprador',
+                'Correo Comprador',
+                'Telefono Comprador',
+                'Articulos / Servicio',
+                'Vendedor(es)',
+                'Tipo Vendedor',
+                'e-NCF Asignado',
+            ]);
+
+            foreach ($ventas as $pago) {
+                $azul = $logsMap[$pago->id_pago_compra] ?? [];
+                $comprador = $pago->carrito?->usuario;
+                $pagoItems = $pago->pagoItems ?? collect();
+
+                $fechaRd = $pago->fecha
+                    ? $pago->fecha->copy()->timezone('America/Santo_Domingo')->format('d/m/Y h:i A')
+                    : '';
+
+                $total = (float) ($pago->total ?? 0);
+                $itbis = (float) ($pago->impuestos ?? 0);
+                $envio = (float) ($pago->costo_envio ?? 0);
+                $subtotal = round($total - $itbis - $envio, 2);
+
+                $authCode = $pago->autorizacion_pago ?: ($azul['AuthorizationCode'] ?? 'N/A');
+                $rrn = $azul['RRN'] ?? ($pago->transaction_id ?: ($azul['AzulOrderId'] ?? 'N/A'));
+
+                $tipoComp = ($pago->tipo_comprobante ?? 'E32') === 'E31'
+                    ? 'Credito Fiscal (E31)'
+                    : 'Consumidor Final (E32)';
+
+                $nombreComprador = trim(($comprador?->nombres ?? '') . ' ' . ($comprador?->apellidos ?? ''));
+                $razonSocial = ($pago->tipo_comprobante === 'E31' && $pago->razon_social)
+                    ? $pago->razon_social
+                    : ($nombreComprador ?: 'Desconocido');
+
+                $rnc = ($pago->tipo_comprobante === 'E31' && $pago->rnc_cliente)
+                    ? $pago->rnc_cliente
+                    : 'Consumidor Final';
+
+                $articulosTxt = $pagoItems->map(fn($pi) => "{$pi->cantidad}x {$pi->nombre_item} (RD$ " . number_format((float) $pi->precio_unitario, 2) . ")")->implode('; ');
+
+                $vendedores = $pagoItems->map(fn($pi) => $pi->item?->usuario)->filter()->unique('id');
+                $vendedoresTxt = $vendedores->map(fn($v) => trim("{$v->nombres} {$v->apellidos}"))->implode('; ') ?: 'N/A';
+
+                $esPropio = $vendedores->contains(fn($v) => in_array((int) $v->id_tipo_usuario, [3, 4], true) || str_contains(strtolower((string) $v->email), 'cambialord'));
+                $tipoVendedor = $vendedores->isEmpty()
+                    ? 'N/A'
+                    : ($esPropio ? 'Propio de Cambialo' : 'Vendedor Tercero (Marketplace)');
+
+                fputcsv($handle, [
+                    $fechaRd,
+                    $pago->id_pago_compra,
+                    ucfirst($pago->estatus ?? ''),
+                    $authCode,
+                    $rrn,
+                    number_format($subtotal, 2, '.', ''),
+                    number_format($itbis, 2, '.', ''),
+                    number_format($envio, 2, '.', ''),
+                    number_format($total, 2, '.', ''),
+                    $tipoComp,
+                    $rnc,
+                    $razonSocial,
+                    $comprador?->email ?? 'N/A',
+                    $comprador?->telefono ?? 'N/A',
+                    $articulosTxt ?: 'N/A',
+                    $vendedoresTxt,
+                    $tipoVendedor,
+                    $pago->ncf ?: 'Pendiente',
+                ]);
+            }
+
+            foreach ($talentos as $talento) {
+                $fechaRd = $talento->created_at
+                    ? $talento->created_at->copy()->timezone('America/Santo_Domingo')->format('d/m/Y h:i A')
+                    : '';
+                $authCode = 'N/A';
+                if (!empty($talento->notas) && preg_match('/Código Autorización:\s*([A-Za-z0-9]+)/i', $talento->notas, $m)) {
+                    $authCode = $m[1];
+                }
+                $u = $talento->user;
+                $total = (float) ($talento->monto_pagado ?? 0);
+                $itbis = (float) ($talento->impuestos ?? 0);
+                $subtotal = (float) ($talento->subtotal ?? 0) > 0
+                    ? (float) $talento->subtotal
+                    : round(max(0, $total - $itbis), 2);
+                $tipoComprobanteLabel = ($talento->tipo_comprobante ?? 'E32') === 'E31'
+                    ? 'Crédito Fiscal (E31)'
+                    : 'Consumidor Final (E32)';
+                $rncORazon = ($talento->tipo_comprobante ?? 'E32') === 'E31' && !empty($talento->rnc_cliente)
+                    ? $talento->rnc_cliente . ($talento->razon_social ? ' - ' . $talento->razon_social : '')
+                    : 'Consumidor Final';
+
+                fputcsv($handle, [
+                    $fechaRd,
+                    'TAL-' . $talento->id_item . '-' . $talento->id,
+                    'Aprobado',
+                    $authCode,
+                    $talento->transaction_id ?: 'N/A',
+                    number_format($subtotal, 2, '.', ''),
+                    number_format($itbis, 2, '.', ''),
+                    '0.00',
+                    number_format($total, 2, '.', ''),
+                    $tipoComprobanteLabel,
+                    $rncORazon,
+                    trim(($u?->nombres ?? '') . ' ' . ($u?->apellidos ?? '')) ?: 'Desconocido',
+                    $u?->email ?? 'N/A',
+                    $u?->telefono ?? 'N/A',
+                    'Registro Talento: ' . ($talento->item?->item ?? 'Servicio'),
+                    'Cambialo RD',
+                    'Propio de Cambialo (Servicio)',
+                    $talento->ncf ?: 'Pendiente',
+                ]);
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
     }
 }

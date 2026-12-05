@@ -14,13 +14,42 @@ class PagoApiController extends Controller
         private CheckoutService $checkoutService
     ) {}
 
+    /** GET /api/pago/datos-fiscales */
+    public function datosFiscales(Request $request)
+    {
+        return response()->json([
+            'success' => true,
+            'data'    => \App\Models\PagoCompra::ultimosDatosFiscalesUsuario($request->user()->id),
+        ]);
+    }
+
     /** POST /api/pago/checkout */
     public function checkout(Request $request)
     {
+        $fiscalRules = \App\Services\CheckoutService::reglasValidacionFiscal();
+        $request->validate($fiscalRules['rules'], $fiscalRules['messages']);
+
+        try {
+            $datosFiscales = \App\Services\CheckoutService::normalizarDatosFiscales(
+                $request->input('tipo_comprobante', 'E32'),
+                $request->input('rnc_cliente'),
+                $request->input('razon_social')
+            );
+        } catch (\InvalidArgumentException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        $tipoComprobante = $datosFiscales['tipo_comprobante'];
+        $rncCliente = $datosFiscales['rnc_cliente'];
+        $razonSocial = $datosFiscales['razon_social'];
+
         $userId = $request->user()->id;
 
         // 1. Obtener carrito y sus items seleccionados
-        $carrito = \App\Models\Carrito::with('itemsIntencionCompra.item.inventarios')
+        $carrito = \App\Models\Carrito::with(['itemsIntencionCompra.item.inventarios', 'itemsIntencionCompra.item.categoria'])
             ->where('id_user', $userId)
             ->first();
 
@@ -40,6 +69,18 @@ class PagoApiController extends Controller
         }
 
         $esServicio = $carrito->tipo === 'servicio';
+
+        // Los servicios en Categoría 29 NO generan cobro al solicitante; se envían como solicitud al prestador
+        if ($esServicio) {
+            $solicitudService = app(\App\Services\SolicitudServicioService::class);
+            $resultadoSol = $solicitudService->crearDesdeCarrito($userId, $carrito);
+            return response()->json([
+                'success'              => (bool) ($resultadoSol['success'] ?? true),
+                'pendiente_aprobacion' => true,
+                'sin_cobro'            => true,
+                'message'              => $resultadoSol['message'] ?? 'Solicitud enviada al prestador sin cobro.',
+            ], ($resultadoSol['success'] ?? false) ? 200 : 400);
+        }
 
         // 3. Validar dirección de envío (solo para productos)
         $idDireccion = $request->input('id_direccion');
@@ -77,37 +118,28 @@ class PagoApiController extends Controller
         }
 
         // 5. Calcular monto total (subtotal de artículos)
-        $montoTotal = $itemsSeleccionados->sum(
-            fn($i) => ($i->item->valor * $i->cantidad) - $i->descuento
-        );
+        $montoTotal = \App\Services\CheckoutService::calcularSubtotalArticulos($itemsSeleccionados);
 
         if ($montoTotal <= 0) {
             return response()->json(['success' => false, 'message' => 'El monto total debe ser mayor a cero.'], 422);
         }
 
-        // Calcular impuestos (ITBIS/ISR)
-        $totalImpuestos = $this->checkoutService->calcularImpuestos($itemsSeleccionados);
-        $costoEnvio = 0;
+        $costoEnvio = 0.0;
 
-        // Calcular costo de envío si aplica (solo para productos físicos)
+        // Calcular costo de envío primero (solo para productos físicos), pues su 18% ITBIS forma parte del impuesto total
         if (!$esServicio && $direccion) {
-            $maxPeso = 0;
-            $maxAlto = 0;
-            $maxAncho = 0;
-            $maxProfundo = 0;
-            foreach ($itemsSeleccionados as $i) {
-                if ($i->item) {
-                    $itemCantidad = (int) ($i->cantidad ?? 1);
-                    $maxPeso += (float) ($i->item->peso_lbs ?? 0) * $itemCantidad;
-                    $maxAlto = max($maxAlto, (float) ($i->item->alto_cm ?? 0) * $itemCantidad);
-                    $maxAncho = max($maxAncho, (float) ($i->item->ancho_cm ?? 0));
-                    $maxProfundo = max($maxProfundo, (float) ($i->item->profundo_cm ?? 0));
-                }
-            }
-
+            $dims = \App\Services\CheckoutService::calcularDimensionesCarrito($itemsSeleccionados);
             $deliveryService = app(\App\Services\DeliveryService::class);
             $pueblo = $direccion->municipio->municipio ?? '';
-            $resultadoDelivery = $deliveryService->calcular($pueblo, 'persona', $montoTotal, $maxPeso, $maxAlto, $maxAncho, $maxProfundo);
+            $resultadoDelivery = $deliveryService->calcular(
+                $pueblo,
+                'persona',
+                $montoTotal,
+                $dims['peso'],
+                $dims['alto'],
+                $dims['ancho'],
+                $dims['profundo']
+            );
             
             if (!$resultadoDelivery['success'] && ($resultadoDelivery['error_code'] ?? null) === 'MISSING_DELIVERY_TARIFF') {
                 return response()->json([
@@ -116,16 +148,17 @@ class PagoApiController extends Controller
                 ], 422);
             }
             
-            $costoEnvio = $resultadoDelivery['success'] ? (float) ($resultadoDelivery['costo_envio_total'] ?? 0) : 0;
-            $montoTotal += $costoEnvio;
+            $costoEnvio = $resultadoDelivery['success'] ? (float) ($resultadoDelivery['costo_envio_total'] ?? 0) : 0.0;
         }
 
-        $montoTotal += $totalImpuestos;
+        // Calcular impuestos (ITBIS artículos + ITBIS envío 18% / ISR servicios)
+        $totalImpuestos = $this->checkoutService->calcularImpuestos($itemsSeleccionados, $costoEnvio);
+        $montoTotal = round($montoTotal + $costoEnvio + $totalImpuestos, 2);
 
         try {
             \App\Models\PagoCompra::liberarOrdenesPendientes($carrito->id_carrito);
 
-            $pagoCompra = \Illuminate\Support\Facades\DB::transaction(function () use ($itemsSeleccionados, $carrito, $montoTotal, $direccion, $totalImpuestos, $costoEnvio) {
+            $pagoCompra = \Illuminate\Support\Facades\DB::transaction(function () use ($itemsSeleccionados, $carrito, $montoTotal, $direccion, $totalImpuestos, $costoEnvio, $tipoComprobante, $rncCliente, $razonSocial) {
                 $carritoLocked = \App\Models\Carrito::where('id_carrito', $carrito->id_carrito)->lockForUpdate()->first();
                 $yaExiste = \App\Models\PagoCompra::where('id_carrito', $carritoLocked->id_carrito)
                     ->where('estatus', 'pendiente')
@@ -142,6 +175,9 @@ class PagoApiController extends Controller
                     'estatus'           => 'pendiente',
                     'id_tarjeta'        => 'REDIRECT_AZUL_MOVIL',
                     'autorizacion_pago' => null,
+                    'tipo_comprobante'  => $tipoComprobante,
+                    'rnc_cliente'       => $rncCliente,
+                    'razon_social'      => $razonSocial,
                     'id_proveedor_pago' => 1, // AZUL
                     'transaction_id'    => null,
                     'total'             => $montoTotal,
@@ -178,8 +214,8 @@ class PagoApiController extends Controller
                         'nombre_item'     => $itemModel->item,
                         'precio_unitario' => $itemModel->valor,
                         'cantidad'        => $itemIntencion->cantidad,
-                        'descuento'       => $itemIntencion->descuento ?? 0,
-                        'subtotal'        => ($itemModel->valor * $itemIntencion->cantidad) - ($itemIntencion->descuento ?? 0),
+                        'descuento'       => \App\Services\CheckoutService::calcularDescuentoLinea($itemIntencion),
+                        'subtotal'        => \App\Services\CheckoutService::calcularNetoItem($itemIntencion),
                         'imagen_url'      => $imagenUrl,
                     ]);
                 }

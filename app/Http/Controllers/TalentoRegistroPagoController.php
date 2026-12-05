@@ -29,7 +29,8 @@ class TalentoRegistroPagoController extends Controller
         $userId = auth()->id();
         $config = ConfigTarifaCategoria29::vigente();
         $cantidad = (int) ($datosTalento['cantidad'] ?? 1);
-        $monto = (float) $config->monto_registro * $cantidad;
+        $desglose = $config->calcularDesglosePublicacion($cantidad);
+        $monto = $desglose['total'];
 
         // Crear el item de forma inactiva (estatus = 0) para el flujo de AZUL
         $item = \App\Models\Item::create(array_merge($datosTalento, [
@@ -62,12 +63,16 @@ class TalentoRegistroPagoController extends Controller
         // Si es tarifa cero, activar de una vez
         $item->update(['estatus' => 1]);
         \App\Models\PagoRegistroTalento::create([
-            'id_item'        => $item->id_item,
-            'id_user'        => $userId,
-            'transaction_id' => 'GRATIS_' . time(),
-            'monto_pagado'   => 0,
-            'estatus'        => 'aprobado',
-            'notas'          => 'Publicado automáticamente con tarifa cero.',
+            'id_item'          => $item->id_item,
+            'id_user'          => $userId,
+            'transaction_id'   => 'GRATIS_' . time(),
+            'monto_pagado'     => 0,
+            'subtotal'         => 0,
+            'impuestos'        => 0,
+            'itbis_pct'        => $desglose['itbis_pct'],
+            'tipo_comprobante' => 'E32',
+            'estatus'          => 'aprobado',
+            'notas'            => 'Publicado automáticamente con tarifa cero.',
         ]);
 
         return redirect()->route('items.admintalento')->with('success', 'Talento publicado correctamente.');
@@ -139,16 +144,24 @@ class TalentoRegistroPagoController extends Controller
      */
     public function procesarPago(Request $request)
     {
-        $request->validate([
+        $fiscalRules = \App\Services\CheckoutService::reglasValidacionFiscal();
+        $request->validate(array_merge([
             'id_tarjeta' => 'required|string|exists:tarjetas_pagos,id_tarjeta',
             'cvv'        => 'nullable|string|max:4',
-        ]);
+        ], $fiscalRules['rules']), $fiscalRules['messages']);
+
+        $datosFiscales = \App\Services\CheckoutService::normalizarDatosFiscales(
+            $request->input('tipo_comprobante', 'E32'),
+            $request->input('rnc_cliente'),
+            $request->input('razon_social')
+        );
 
         $resultado = $this->pagoService->procesarPagoYGuardarTalento(
-            userId:    auth()->id(),
-            idTarjeta: $request->input('id_tarjeta'),
-            cvv:       $request->input('cvv'),
-            clientIp:  $request->ip(),
+            userId:       auth()->id(),
+            idTarjeta:    $request->input('id_tarjeta'),
+            cvv:          $request->input('cvv'),
+            clientIp:     $request->ip(),
+            datosFiscales: $datosFiscales,
         );
 
         if ($request->expectsJson()) {
