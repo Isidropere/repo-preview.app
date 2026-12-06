@@ -15,8 +15,8 @@ return [
     |--------------------------------------------------------------------------
     */
     'rnc_emisor'          => env('DGII_RNC_EMISOR', '132968808'),
-    'razon_social'        => env('DGII_RAZON_SOCIAL', 'CÁMBIALO RD'),
-    'nombre_comercial'    => env('DGII_NOMBRE_COMERCIAL', 'Cámbialo RD'),
+    'razon_social'        => env('DGII_RAZON_SOCIAL', 'CAMBIALO RD'),
+    'nombre_comercial'    => env('DGII_NOMBRE_COMERCIAL', 'CAMBIALO RD'),
     'sucursal'            => env('DGII_SUCURSAL', ''),
     'direccion'           => env('DGII_DIRECCION', 'Napoleón Bonaparte, Manzana T, Edificio 21, Res. Pablo Mella Morales II'),
     'municipio_codigo'    => env('DGII_MUNICIPIO_CODIGO', '320300'), // 320300 Santo Domingo Norte / 010100 Distrito Nacional

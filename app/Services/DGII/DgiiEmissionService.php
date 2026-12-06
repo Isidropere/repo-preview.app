@@ -210,15 +210,26 @@ class DgiiEmissionService
     }
 
     /**
-     * Emite una Nota de Crédito Electrónica (E34) anulando o corrigiendo un comprobante previo.
+     * Emite una Nota de Crédito (E34) o Nota de Débito (E33 si el nuevo monto es mayor en código 3)
+     * anulando o corrigiendo un comprobante previo.
      */
     public function emitirNotaCredito(DgiiComprobanteEcf $origen, array $opciones = []): DgiiComprobanteEcf
     {
-        if ($origen->tipo_ecf === '34') {
-            throw new InvalidArgumentException('No se puede emitir una Nota de Crédito sobre otro comprobante tipo E34.');
+        if (in_array($origen->tipo_ecf, ['33', '34'], true)) {
+            throw new InvalidArgumentException('No se puede emitir una Nota de Crédito/Débito sobre otro comprobante tipo E33 o E34.');
         }
 
         $codigoMod = (int) ($opciones['codigo_modificacion'] ?? 1);
+        $tipoNota = '34';
+        if ($codigoMod === 3 && isset($opciones['nuevo_monto']) && is_numeric($opciones['nuevo_monto'])) {
+            $nuevoMonto = round((float) $opciones['nuevo_monto'], 2);
+            $montoOrigen = round((float) $origen->monto_total, 2);
+            if (abs($nuevoMonto - $montoOrigen) < 0.01) {
+                throw new InvalidArgumentException('El nuevo monto debe ser mayor o menor al monto original (RD$ ' . number_format($montoOrigen, 2) . ').');
+            }
+            $tipoNota = $nuevoMonto > $montoOrigen ? '33' : '34';
+        }
+
         if ($codigoMod === 1 && empty($opciones['forzar'])) {
             $existente = DgiiComprobanteEcf::where('tipo_ecf', '34')
                 ->where('ncf_modificado', $origen->encf)
@@ -238,7 +249,12 @@ class DgiiEmissionService
         }
 
         $ambiente = $opciones['ambiente'] ?? $origen->ambiente ?: (string) config('dgii.env', 'testecf');
-        $reserva = DgiiSecuenciaEncf::reservarSiguienteEncf('34', $ambiente);
+        $reserva = DgiiSecuenciaEncf::reservarSiguienteEncf($tipoNota, $ambiente);
+
+        $opciones['tipo_ecf'] = $tipoNota;
+        if ($tipoNota === '33' && !empty($reserva['fecha_vencimiento'])) {
+            $opciones['fecha_vencimiento_secuencia'] = $reserva['fecha_vencimiento'];
+        }
 
         $datosNc = $this->builder->mapearNotaCreditoDesdeComprobante($origen, $reserva['encf'], $opciones);
         $datosNc['ambiente'] = $ambiente;
@@ -251,7 +267,7 @@ class DgiiEmissionService
             'referencia_tipo'       => DgiiComprobanteEcf::REF_NOTA_CREDITO,
             'referencia_id'         => (string) $origen->id,
             'encf'                  => $paquete['encf'],
-            'tipo_ecf'              => '34',
+            'tipo_ecf'              => $tipoNota,
             'ncf_modificado'        => $origen->encf,
             'rnc_emisor'            => $paquete['rnc_emisor'],
             'rnc_receptor'          => $paquete['rnc_receptor'],
@@ -261,6 +277,7 @@ class DgiiEmissionService
             'codigo_seguridad'      => $paquete['codigo_seguridad'],
             'fecha_emision'         => Carbon::createFromFormat('d-m-Y', $paquete['fecha_emision'])->toDateString(),
             'fecha_firma'           => Carbon::createFromFormat('d-m-Y H:i:s', $paquete['fecha_firma']),
+            'fecha_vencimiento_secuencia' => $reserva['fecha_vencimiento'] ?? null,
             'es_rfce'               => false,
             'estado_dgii'           => DgiiComprobanteEcf::ESTADO_PENDIENTE,
             'url_qr'                => $paquete['url_qr'],
