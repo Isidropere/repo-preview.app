@@ -32,10 +32,10 @@ class DgiiTestDataSeeder extends Seeder
     {
         $env = (string) config('dgii.env', 'testecf');
 
-        // 1. Asegurar fechas de vencimiento válidas DGII (31 de diciembre) para E31 y E33
+        // 1. Asegurar fechas de vencimiento válidas DGII (31/12/2028 en testecf) para E31 y E33
         DgiiSecuenciaEncf::where('ambiente', $env)
             ->whereIn('tipo_ecf', ['31', '33'])
-            ->update(['fecha_vencimiento' => '2027-12-31']);
+            ->update(['fecha_vencimiento' => '2028-12-31']);
 
         // 2. Usuario de prueba
         $user = User::where('email', 'isidro17pereza@gmail.com')->first()
