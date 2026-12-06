@@ -67,6 +67,12 @@ return Application::configure(basePath: dirname(__DIR__))
                 return;
             }
 
+            // GET accidental a rutas POST/PATCH/DELETE (ej. tras expirar sesión y redirigir desde login)
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException && $request->isMethod('GET')) {
+                $target = $request->is('admin/dgii/*') ? route('admin.dgii.index') : url()->previous('/');
+                return redirect($target)->with('error', 'La sesión había expirado o se recargó una acción. Intenta nuevamente.');
+            }
+
             // Exceptions we don't want to show the custom "Oops" page for
             if ($e instanceof \Illuminate\Validation\ValidationException || 
                 $e instanceof \Symfony\Component\HttpKernel\Exception\NotFoundHttpException ||

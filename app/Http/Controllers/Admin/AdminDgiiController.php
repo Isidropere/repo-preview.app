@@ -224,13 +224,17 @@ class AdminDgiiController extends Controller
 
         try {
             $actualizado = $emissionService->sincronizarEstado($comprobante);
-            return back()->with(
+            $extra = $actualizado->estado_dgii === DgiiComprobanteEcf::ESTADO_PENDIENTE
+                ? ' — La DGII aún no registra este e-NCF. Usa "Reintentar" para enviarlo.'
+                : ($actualizado->ultimo_error ? " ({$actualizado->ultimo_error})" : '');
+
+            return redirect()->route('admin.dgii.index', ['#monitor-comprobantes'])->with(
                 $actualizado->estado_dgii === DgiiComprobanteEcf::ESTADO_RECHAZADO ? 'error' : 'success',
-                "Estado DGII de {$actualizado->encf}: " . strtoupper($actualizado->estado_dgii)
-                . ($actualizado->ultimo_error ? " ({$actualizado->ultimo_error})" : '')
+                "Consulta DGII para {$actualizado->encf}: " . strtoupper(str_replace('_', ' ', $actualizado->estado_dgii)) . $extra
             );
         } catch (\Throwable $e) {
-            return back()->with('error', "Error consultando DGII para {$comprobante->encf}: " . $e->getMessage());
+            return redirect()->route('admin.dgii.index', ['#monitor-comprobantes'])
+                ->with('error', "Error consultando DGII para {$comprobante->encf}: " . $e->getMessage());
         }
     }
 
@@ -240,12 +244,14 @@ class AdminDgiiController extends Controller
 
         try {
             $actualizado = $emissionService->reintentarEnvio($comprobante, true);
-            return back()->with(
+            $motivo = $actualizado->ultimo_error ? " ({$actualizado->ultimo_error})" : '';
+            return redirect()->route('admin.dgii.index', ['#monitor-comprobantes'])->with(
                 in_array($actualizado->estado_dgii, [DgiiComprobanteEcf::ESTADO_RECHAZADO, DgiiComprobanteEcf::ESTADO_CONTINGENCIA], true) ? 'error' : 'success',
-                "Reintento completado para {$actualizado->encf}: " . strtoupper($actualizado->estado_dgii)
+                "Reintento completado para {$actualizado->encf}: " . strtoupper(str_replace('_', ' ', $actualizado->estado_dgii)) . $motivo
             );
         } catch (\Throwable $e) {
-            return back()->with('error', "Error reintentando {$comprobante->encf}: " . $e->getMessage());
+            return redirect()->route('admin.dgii.index', ['#monitor-comprobantes'])
+                ->with('error', "Error reintentando {$comprobante->encf}: " . $e->getMessage());
         }
     }
 
@@ -255,16 +261,19 @@ class AdminDgiiController extends Controller
         $validated = $request->validate([
             'codigo_modificacion' => 'required|integer|in:1,2,3',
             'razon_modificacion'  => 'required|string|max:90',
+            'nuevo_monto'         => 'nullable|required_if:codigo_modificacion,3|numeric|min:0.01',
         ]);
 
         try {
             $nc = $emissionService->emitirNotaCredito($origen, $validated);
-            return back()->with(
+            $etiqueta = $nc->tipo_ecf === '33' ? 'Nota de Débito (E33)' : 'Nota de Crédito (E34)';
+            return redirect()->route('admin.dgii.index', ['#monitor-comprobantes'])->with(
                 $nc->contingencia || $nc->estado_dgii === DgiiComprobanteEcf::ESTADO_RECHAZADO ? 'error' : 'success',
-                "Nota de Crédito {$nc->encf} (ref. {$origen->encf}) emitida — estado: " . strtoupper($nc->estado_dgii)
+                "{$etiqueta} {$nc->encf} (ref. {$origen->encf}) emitida por RD$ " . number_format((float) $nc->monto_total, 2) . " — estado: " . strtoupper(str_replace('_', ' ', $nc->estado_dgii))
             );
         } catch (\Throwable $e) {
-            return back()->with('error', 'No se pudo emitir la Nota de Crédito E34: ' . $e->getMessage());
+            return redirect()->route('admin.dgii.index', ['#monitor-comprobantes'])
+                ->with('error', 'No se pudo emitir la nota de ajuste: ' . $e->getMessage());
         }
     }
 

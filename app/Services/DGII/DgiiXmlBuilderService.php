@@ -26,7 +26,7 @@ use RuntimeException;
  */
 class DgiiXmlBuilderService
 {
-    public const TIPOS_SOPORTADOS = ['31', '32', '34'];
+    public const TIPOS_SOPORTADOS = ['31', '32', '33', '34'];
 
     private const XSD_MAP = [
         '31'      => 'e-CF 31 v.1.0.xsd',
@@ -459,11 +459,14 @@ class DgiiXmlBuilderService
         $usuario = $pago->user ?? $pago->carrito?->usuario;
 
         $itemsXml = [];
+        $netoItemsGravados = 0.0;
+        $impuestosRegistrados = round(max(0.0, (float) ($pago->impuestos ?? 0)), 2);
+
         foreach ($pago->pagoItems as $pi) {
             $catId = (int) ($pi->item?->id_categoria_item ?? 0);
             $esServicio = $esTalento || $catId === 29;
             $aplicaImpuesto = $esTalento
-                ? true
+                ? ($impuestosRegistrados > 0)
                 : ($catId !== 29 && (bool) ($pi->item?->categoria?->aplica_impuesto ?? true));
 
             $cantidad = max(1.0, (float) ($pi->cantidad ?? 1));
@@ -474,6 +477,10 @@ class DgiiXmlBuilderService
             // Garantizar exactitud lineal MontoItem = round(cantidad * precioUnitario - descuento, 2)
             if (abs(round(($cantidad * $precioUnitario) - $descuento, 2) - $netoLinea) > 0.005) {
                 $precioUnitario = round(($netoLinea + $descuento) / $cantidad, 4);
+            }
+
+            if ($aplicaImpuesto) {
+                $netoItemsGravados += $netoLinea;
             }
 
             $itemsXml[] = [
@@ -490,9 +497,15 @@ class DgiiXmlBuilderService
 
         $costoEnvio = round((float) ($pago->costo_envio ?? 0), 2);
         if ($costoEnvio > 0) {
+            $itbisPct = (float) ($tasas['itbis'] ?? 18.0);
+            $itbisItems = round($netoItemsGravados * ($itbisPct / 100), 2);
+            $itbisEnvio = round($costoEnvio * ($itbisPct / 100), 2);
+            // Solo gravar envío si realmente se cobró ITBIS sobre el envío en la orden (evita descuadre en órdenes históricas)
+            $envioGravado = $impuestosRegistrados >= round($itbisItems + $itbisEnvio - 0.05, 2);
+
             $itemsXml[] = [
                 'nombre'                  => 'Servicio de envío y logística',
-                'indicador_facturacion'   => 1,
+                'indicador_facturacion'   => $envioGravado ? 1 : 4,
                 'indicador_bien_servicio' => 2,
                 'cantidad'                => 1,
                 'unidad_medida'           => 43,
@@ -665,16 +678,33 @@ class DgiiXmlBuilderService
 
         $indicadorNotaCredito = $opciones['indicador_nota_credito'] ?? ($diasTranscurridos > 30 ? 1 : 0);
 
+        $tipoNota = ($opciones['tipo_ecf'] ?? '34') === '33' ? '33' : '34';
+        $codigoMod = (int) ($opciones['codigo_modificacion'] ?? 1);
+
         $items = $opciones['items'] ?? null;
         if (empty($items)) {
-            $itbis = round((float) $origen->total_itbis, 2);
-            $montoTotal = round((float) $origen->monto_total, 2);
-            $neto = max(0.01, round($montoTotal - $itbis, 2));
+            $itbisOrigen = round((float) $origen->total_itbis, 2);
+            $montoOrigen = round((float) $origen->monto_total, 2);
+
+            if ($codigoMod === 3 && isset($opciones['nuevo_monto']) && is_numeric($opciones['nuevo_monto'])) {
+                $nuevoMonto = round((float) $opciones['nuevo_monto'], 2);
+                $diferencia = round(abs($nuevoMonto - $montoOrigen), 2);
+                if ($diferencia < 0.01) {
+                    throw new InvalidArgumentException('El nuevo monto debe ser mayor o menor al monto original del comprobante.');
+                }
+                $neto = $itbisOrigen > 0
+                    ? max(0.01, round($diferencia / 1.18, 2))
+                    : max(0.01, $diferencia);
+                $descDefault = ($tipoNota === '33' ? 'Ajuste / cargo adicional ref. ' : 'Ajuste / rebaja de monto ref. ') . $origen->encf;
+            } else {
+                $neto = max(0.01, round($montoOrigen - $itbisOrigen, 2));
+                $descDefault = 'Devolución / anulación total ref. ' . $origen->encf;
+            }
 
             $items = [
                 [
-                    'nombre'                  => $opciones['descripcion_item'] ?? ('Devolución / anulación total ref. ' . $origen->encf),
-                    'indicador_facturacion'   => $itbis > 0 ? 1 : 4,
+                    'nombre'                  => $opciones['descripcion_item'] ?? $descDefault,
+                    'indicador_facturacion'   => $itbisOrigen > 0 ? 1 : 4,
                     'indicador_bien_servicio' => 2,
                     'cantidad'                => 1,
                     'unidad_medida'           => 43,
@@ -683,26 +713,29 @@ class DgiiXmlBuilderService
             ];
         }
 
-        return [
-            'tipo_ecf'               => '34',
-            'encf'                   => $encf,
-            'fecha_emision'          => $fechaEmision,
-            'indicador_nota_credito' => (int) $indicadorNotaCredito,
-            'tipo_ingresos'          => '01',
-            'tipo_pago'              => 1,
-            'comprador'              => array_filter([
+        $datos = [
+            'tipo_ecf'                    => $tipoNota,
+            'encf'                        => $encf,
+            'fecha_emision'               => $fechaEmision,
+            'fecha_vencimiento_secuencia' => $opciones['fecha_vencimiento_secuencia'] ?? null,
+            'indicador_nota_credito'      => (int) $indicadorNotaCredito,
+            'tipo_ingresos'               => '01',
+            'tipo_pago'                   => 1,
+            'comprador'                   => array_filter([
                 'rnc'          => $origen->rnc_receptor,
                 'razon_social' => $origen->razon_social_receptor ?: ($origen->rnc_receptor ? 'Cliente' : null),
             ]),
             'items' => $items,
             'referencia' => [
-                'ncf_modificado'       => $origen->encf,
-                'fecha_ncf_modificado' => $fechaOrigen,
-                'codigo_modificacion'  => (int) ($opciones['codigo_modificacion'] ?? 1),
-                'razon_modificacion'   => $opciones['razon_modificacion'] ?? 'Anulación o devolución de comprobante',
+                'ncf_modificado'         => $origen->encf,
+                'fecha_ncf_modificado'   => $fechaOrigen,
+                'codigo_modificacion'    => $codigoMod,
+                'razon_modificacion'     => $opciones['razon_modificacion'] ?? 'Anulación o devolución de comprobante',
                 'rnc_otro_contribuyente' => $opciones['rnc_otro_contribuyente'] ?? null,
             ],
         ];
+
+        return $datos;
     }
 
     /**
@@ -725,13 +758,13 @@ class DgiiXmlBuilderService
         $fechaHoraFirma = $this->formatearFechaHora($datos['fecha_hora_firma'] ?? now());
 
         $fechaVenc = null;
-        if ($tipoEcf === '31') {
+        if (in_array($tipoEcf, ['31', '33'], true)) {
             if (!empty($datos['fecha_vencimiento_secuencia'])) {
                 $fechaVenc = $this->formatearFecha($datos['fecha_vencimiento_secuencia']);
             } elseif ($env === 'testecf') {
                 $fechaVenc = '31-12-2028';
             } else {
-                throw new InvalidArgumentException('E31 requiere fecha_vencimiento_secuencia (FechaVencimientoSecuencia).');
+                throw new InvalidArgumentException("E{$tipoEcf} requiere fecha_vencimiento_secuencia (FechaVencimientoSecuencia).");
             }
         }
 
@@ -858,11 +891,11 @@ class DgiiXmlBuilderService
         $montoTotal = round($gravadoTotal + $exento + $totalItbis, 2);
 
         $referencia = null;
-        if ($tipoEcf === '34') {
+        if (in_array($tipoEcf, ['33', '34'], true)) {
             $refIn = $datos['referencia'] ?? [];
             $ncfMod = strtoupper(trim((string) ($refIn['ncf_modificado'] ?? '')));
             if ($ncfMod === '') {
-                throw new InvalidArgumentException('E34 (Nota de Crédito) requiere InformacionReferencia.ncf_modificado.');
+                throw new InvalidArgumentException("E{$tipoEcf} requiere InformacionReferencia.ncf_modificado.");
             }
             $referencia = [
                 'ncf_modificado'         => $ncfMod,
@@ -951,8 +984,8 @@ class DgiiXmlBuilderService
         // 5. DetallesItems
         $this->agregarDetallesItems($doc, $root, $p['items']);
 
-        // 6. InformacionReferencia (obligatoria en 34)
-        if ($p['tipo_ecf'] === '34' && $p['referencia'] !== null) {
+        // 6. InformacionReferencia (obligatoria en 33 y 34)
+        if (in_array($p['tipo_ecf'], ['33', '34'], true) && $p['referencia'] !== null) {
             $refEl = $doc->createElement('InformacionReferencia');
             $root->appendChild($refEl);
             $this->appendText($doc, $refEl, 'NCFModificado', $p['referencia']['ncf_modificado']);
@@ -980,7 +1013,7 @@ class DgiiXmlBuilderService
         $this->appendText($doc, $idDoc, 'TipoeCF', $p['tipo_ecf']);
         $this->appendText($doc, $idDoc, 'eNCF', $p['encf']);
 
-        if ($p['tipo_ecf'] === '31' && !empty($p['fecha_vencimiento_secuencia'])) {
+        if (in_array($p['tipo_ecf'], ['31', '33'], true) && !empty($p['fecha_vencimiento_secuencia'])) {
             $this->appendText($doc, $idDoc, 'FechaVencimientoSecuencia', $p['fecha_vencimiento_secuencia']);
         }
         if ($p['tipo_ecf'] === '34') {

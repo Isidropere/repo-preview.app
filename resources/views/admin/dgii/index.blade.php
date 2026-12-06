@@ -40,6 +40,8 @@
 
     .dgii-pend-card-compra { background-color: #f9fafb; border: 1px solid #e5e7eb; }
     .dgii-pend-card-talento { background-color: #faf5ff; border: 1px solid #e9d5ff; }
+    .dgii-alert-success { background-color: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; overflow-wrap: anywhere; word-break: break-word; }
+    .dgii-alert-error { background-color: #fef2f2; border: 1px solid #fecaca; color: #991b1b; overflow-wrap: anywhere; word-break: break-word; }
 </style>
 @endpush
 
@@ -88,17 +90,17 @@
 
     {{-- Alertas Flash --}}
     @if(session('success'))
-        <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-medium">
+        <div class="p-4 rounded-xl dgii-alert-success text-sm font-medium">
             {{ session('success') }}
         </div>
     @endif
     @if(session('error'))
-        <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm font-medium">
+        <div class="p-4 rounded-xl dgii-alert-error text-sm font-medium">
             {{ session('error') }}
         </div>
     @endif
     @if($errors->any())
-        <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm">
+        <div class="p-4 rounded-xl dgii-alert-error text-sm">
             <ul class="list-disc pl-5 space-y-1">
                 @foreach($errors->all() as $err)
                     <li>{{ $err }}</li>
@@ -298,7 +300,17 @@
     </div>
 
     {{-- Monitor de Comprobantes Electrónicos --}}
-    <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5 space-y-4">
+    <div id="monitor-comprobantes" class="bg-white rounded-xl border border-gray-200 shadow-sm p-5 space-y-4">
+        @if(session('success'))
+            <div class="p-3 rounded-lg dgii-alert-success text-xs font-semibold">
+                {{ session('success') }}
+            </div>
+        @endif
+        @if(session('error'))
+            <div class="p-3 rounded-lg dgii-alert-error text-xs font-semibold">
+                {{ session('error') }}
+            </div>
+        @endif
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <h2 class="text-base font-bold text-gray-900">Monitor de Comprobantes Electrónicos (e-CF)</h2>
             <form method="GET" action="{{ route('admin.dgii.index') }}" class="flex flex-wrap items-center gap-2 text-xs">
@@ -314,6 +326,7 @@
                     <option value="">Todos tipos</option>
                     <option value="31" {{ request('tipo_ecf') === '31' ? 'selected' : '' }}>E31</option>
                     <option value="32" {{ request('tipo_ecf') === '32' ? 'selected' : '' }}>E32</option>
+                    <option value="33" {{ request('tipo_ecf') === '33' ? 'selected' : '' }}>E33</option>
                     <option value="34" {{ request('tipo_ecf') === '34' ? 'selected' : '' }}>E34</option>
                 </select>
                 <select name="estado" class="border border-gray-300 rounded-lg px-2 py-1.5">
@@ -401,20 +414,34 @@
                                         <a href="{{ $comp->url_qr }}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-[11px]">QR DGII</a>
                                     @endif
                                 </div>
-                                @if($comp->esValidoFiscalmente() && $comp->tipo_ecf !== '34')
+                                @if($comp->esValidoFiscalmente() && !in_array($comp->tipo_ecf, ['33', '34'], true))
                                     <details class="text-left inline-block">
                                         <summary class="cursor-pointer text-[10px] font-semibold text-orange-700 hover:underline">
-                                            + Emitir Nota Crédito (E34)
+                                            + Emitir Nota Crédito/Débito (E34/E33)
                                         </summary>
-                                        <form method="POST" action="{{ route('admin.dgii.comprobantes.nota_credito', $comp->id) }}" class="mt-1.5 p-2.5 bg-orange-50 border border-orange-200 rounded-lg space-y-1.5 w-64">
+                                        <form method="POST" action="{{ route('admin.dgii.comprobantes.nota_credito', $comp->id) }}"
+                                              class="mt-1.5 p-2.5 bg-orange-50 border border-orange-200 rounded-lg space-y-1.5 w-64"
+                                              data-monto-original="{{ number_format((float) $comp->monto_total, 2, '.', '') }}">
                                             @csrf
-                                            <select name="codigo_modificacion" class="w-full border border-orange-200 rounded px-2 py-1 text-xs">
+                                            <select name="codigo_modificacion"
+                                                    onchange="dgiiToggleNuevoMonto(this)"
+                                                    class="w-full border border-orange-200 rounded px-2 py-1 text-xs">
                                                 <option value="1">1 - Anula el NCF modificado</option>
                                                 <option value="3">3 - Corrige montos del NCF</option>
                                                 <option value="2">2 - Corrige texto del NCF</option>
                                             </select>
+                                            <div class="dgii-nuevo-monto-wrap" style="display:none;">
+                                                <label class="block text-[10px] font-semibold text-orange-900 mb-0.5">
+                                                    Nuevo monto total RD$ (actual: {{ number_format((float) $comp->monto_total, 2) }})
+                                                </label>
+                                                <input type="number" step="0.01" min="0.01" name="nuevo_monto"
+                                                       oninput="dgiiActualizarResumenMonto(this)"
+                                                       placeholder="Ej: menor (E34) o mayor (E33)"
+                                                       class="w-full border border-orange-300 rounded px-2 py-1 text-xs bg-white">
+                                                <div class="dgii-monto-hint text-[10px] mt-0.5 font-medium text-gray-600"></div>
+                                            </div>
                                             <input type="text" name="razon_modificacion" value="Devolución / Anulación solicitada" maxlength="90" required class="w-full border border-orange-200 rounded px-2 py-1 text-xs">
-                                            <button type="submit" class="dgii-btn dgii-btn-sm dgii-btn-orange">
+                                            <button type="submit" class="dgii-btn dgii-btn-sm dgii-btn-orange dgii-nota-submit">
                                                 Emitir E34 ante DGII
                                             </button>
                                         </form>
@@ -438,4 +465,58 @@
         @endif
     </div>
 </div>
+
+<script>
+function dgiiToggleNuevoMonto(selectEl) {
+    const form = selectEl.closest('form');
+    if (!form) return;
+    const wrap = form.querySelector('.dgii-nuevo-monto-wrap');
+    const input = form.querySelector('input[name="nuevo_monto"]');
+    const btn = form.querySelector('.dgii-nota-submit');
+    const esCodigo3 = selectEl.value === '3';
+
+    if (wrap) wrap.style.display = esCodigo3 ? 'block' : 'none';
+    if (input) {
+        input.required = esCodigo3;
+        if (!esCodigo3) input.value = '';
+    }
+    if (!esCodigo3 && btn) {
+        btn.textContent = 'Emitir E34 ante DGII';
+    } else if (input) {
+        dgiiActualizarResumenMonto(input);
+    }
+}
+
+function dgiiActualizarResumenMonto(inputEl) {
+    const form = inputEl.closest('form');
+    if (!form) return;
+    const orig = parseFloat(form.dataset.montoOriginal || '0');
+    const nuevo = parseFloat(inputEl.value);
+    const hint = form.querySelector('.dgii-monto-hint');
+    const btn = form.querySelector('.dgii-nota-submit');
+    if (!hint || !btn) return;
+
+    if (isNaN(nuevo) || nuevo <= 0) {
+        hint.textContent = 'Ingresa un monto menor (E34) o mayor (E33) a RD$ ' + orig.toFixed(2);
+        hint.style.color = '#4b5563';
+        btn.textContent = 'Emitir Nota ante DGII';
+        return;
+    }
+
+    const diff = Math.abs(nuevo - orig);
+    if (diff < 0.01) {
+        hint.textContent = 'Debe ser distinto al monto actual (RD$ ' + orig.toFixed(2) + ')';
+        hint.style.color = '#dc2626';
+        btn.textContent = 'Emitir Nota ante DGII';
+    } else if (nuevo < orig) {
+        hint.textContent = '↓ Rebaja de RD$ ' + diff.toFixed(2) + ' → Emitirá Nota de Crédito (E34)';
+        hint.style.color = '#047857';
+        btn.textContent = 'Emitir E34 ante DGII';
+    } else {
+        hint.textContent = '↑ Cargo adicional de RD$ ' + diff.toFixed(2) + ' → Emitirá Nota de Débito (E33)';
+        hint.style.color = '#1d4ed8';
+        btn.textContent = 'Emitir E33 ante DGII';
+    }
+}
+</script>
 @endsection
