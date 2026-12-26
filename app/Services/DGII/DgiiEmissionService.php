@@ -289,6 +289,76 @@ class DgiiEmissionService
     }
 
     /**
+     * Emite manualmente un comprobante electrónico especial/interno (E41, E43, E44 o E45)
+     * desde el panel contable /admin/dgii.
+     */
+    public function emitirManualTipoEspecial(array $datos): DgiiComprobanteEcf
+    {
+        $tipoEcf = DgiiSecuenciaEncf::normalizarTipoEcf((string) ($datos['tipo_ecf'] ?? ''));
+        if (!in_array($tipoEcf, ['41', '43', '44', '45'], true)) {
+            throw new InvalidArgumentException("Tipo especial no soportado: E{$tipoEcf}. Use E41, E43, E44 o E45.");
+        }
+
+        $ambiente = (string) ($datos['ambiente'] ?? config('dgii.env', 'testecf'));
+        $reserva = DgiiSecuenciaEncf::reservarSiguienteEncf($tipoEcf, $ambiente);
+
+        $gravado = in_array($tipoEcf, ['41', '45'], true) && (bool) ($datos['aplica_itbis'] ?? true);
+        $montoNeto = round((float) $datos['monto_neto'], 2);
+        if ($montoNeto <= 0) {
+            throw new InvalidArgumentException('El monto neto debe ser mayor a 0.');
+        }
+
+        $payload = [
+            'ambiente'                    => $ambiente,
+            'tipo_ecf'                    => $tipoEcf,
+            'encf'                        => $reserva['encf'],
+            'fecha_emision'               => now(),
+            'fecha_vencimiento_secuencia' => $reserva['fecha_vencimiento'] ?? null,
+            'tipo_ingresos'               => '01',
+            'tipo_pago'                   => 1,
+            'comprador'                   => $tipoEcf === '43' ? [] : array_filter([
+                'rnc'          => $datos['rnc_receptor'] ?? null,
+                'razon_social' => $datos['razon_social_receptor'] ?? null,
+            ]),
+            'items' => [[
+                'nombre'                  => trim((string) ($datos['concepto'] ?? 'Operación fiscal E' . $tipoEcf)),
+                'indicador_facturacion'   => $gravado ? 1 : 4,
+                'indicador_bien_servicio' => (int) ($datos['indicador_bien_servicio'] ?? 2),
+                'cantidad'                => 1,
+                'unidad_medida'           => 43,
+                'precio_unitario'         => $montoNeto,
+            ]],
+        ];
+
+        $paquete = $this->builder->generarPaqueteFirmado($payload);
+        [$xmlPath, $xmlRfcePath] = $this->guardarXmlEnDisco($ambiente, $paquete);
+
+        $comprobante = DgiiComprobanteEcf::create([
+            'ambiente'                    => $ambiente,
+            'referencia_tipo'             => DgiiComprobanteEcf::REF_MANUAL,
+            'referencia_id'               => 'ESP-' . $tipoEcf . '-' . now()->format('YmdHis'),
+            'encf'                        => $paquete['encf'],
+            'tipo_ecf'                    => $tipoEcf,
+            'rnc_emisor'                  => $paquete['rnc_emisor'],
+            'rnc_receptor'                => $paquete['rnc_receptor'],
+            'razon_social_receptor'       => $paquete['razon_social'],
+            'monto_total'                 => $paquete['monto_total'],
+            'total_itbis'                 => $paquete['total_itbis'],
+            'codigo_seguridad'            => $paquete['codigo_seguridad'],
+            'fecha_emision'               => Carbon::createFromFormat('d-m-Y', $paquete['fecha_emision'])->toDateString(),
+            'fecha_firma'                 => Carbon::createFromFormat('d-m-Y H:i:s', $paquete['fecha_firma']),
+            'fecha_vencimiento_secuencia' => $reserva['fecha_vencimiento'] ?? null,
+            'es_rfce'                     => false,
+            'estado_dgii'                 => DgiiComprobanteEcf::ESTADO_PENDIENTE,
+            'url_qr'                      => $paquete['url_qr'],
+            'xml_path'                    => $xmlPath,
+            'xml_rfce_path'               => $xmlRfcePath,
+        ]);
+
+        return $this->transmitirComprobante($comprobante, $paquete['xml_ecf'], null, $paquete['file_name'], true);
+    }
+
+    /**
      * Reintenta transmitir a la DGII un comprobante pendiente, en contingencia o con error técnico usando su XML guardado.
      */
     public function reintentarEnvio(

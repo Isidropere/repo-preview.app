@@ -230,6 +230,10 @@
                         <option value="31">E31 Crédito Fiscal</option>
                         <option value="34">E34 Nota Crédito</option>
                         <option value="33">E33 Nota Débito</option>
+                        <option value="41">E41 Compras</option>
+                        <option value="43">E43 Gastos Menores</option>
+                        <option value="44">E44 Regímenes Esp.</option>
+                        <option value="45">E45 Gubernamental</option>
                     </select>
                 </div>
                 <div>
@@ -299,6 +303,51 @@
         </div>
     </div>
 
+    {{-- Emisión manual de Comprobantes Especiales / Internos (E41, E43, E44, E45) --}}
+    <details class="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
+        <summary class="cursor-pointer text-sm font-bold text-gray-900 flex items-center justify-between">
+            <span>+ Emitir Comprobante Especial / Contable (E41 Compras, E43 Gastos Menores, E44 Regímenes Especiales, E45 Gubernamental)</span>
+            <span class="text-xs font-normal text-gray-500">Clic para desplegar</span>
+        </summary>
+        <form method="POST" action="{{ route('admin.dgii.comprobantes.emitir_especial') }}" class="mt-4 pt-3 border-t border-gray-100 dgii-seq-form">
+            @csrf
+            <input type="hidden" name="ambiente" value="{{ $ambienteActual }}">
+            <div>
+                <label class="block text-[11px] font-medium text-gray-600 mb-1">Tipo Especial</label>
+                <select name="tipo_ecf" onchange="dgiiToggleEspecialCampos(this)" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs">
+                    <option value="41">E41 Compras (Prov. Informal)</option>
+                    <option value="43">E43 Gastos Menores</option>
+                    <option value="44">E44 Regímenes Especiales</option>
+                    <option value="45">E45 Gubernamental</option>
+                </select>
+            </div>
+            <div class="dgii-esp-rnc">
+                <label class="block text-[11px] font-medium text-gray-600 mb-1">RNC / Cédula</label>
+                <input type="text" name="rnc_receptor" placeholder="9 u 11 dígitos" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs">
+            </div>
+            <div class="dgii-esp-razon">
+                <label class="block text-[11px] font-medium text-gray-600 mb-1">Nombre / Razón Social</label>
+                <input type="text" name="razon_social_receptor" placeholder="Proveedor o Institución" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs">
+            </div>
+            <div>
+                <label class="block text-[11px] font-medium text-gray-600 mb-1">Concepto</label>
+                <input type="text" name="concepto" required maxlength="80" placeholder="Descripción del gasto/servicio" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs">
+            </div>
+            <div>
+                <label class="block text-[11px] font-medium text-gray-600 mb-1">Monto Neto (RD$)</label>
+                <input type="number" name="monto_neto" step="0.01" min="0.01" required placeholder="0.00" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs">
+                <label class="dgii-esp-itbis inline-flex items-center gap-1 text-[10px] text-gray-600 mt-1">
+                    <input type="checkbox" name="aplica_itbis" value="1" checked> + 18% ITBIS
+                </label>
+            </div>
+            <div>
+                <button type="submit" class="dgii-btn dgii-btn-dark" style="width:100%;">
+                    Emitir ante DGII
+                </button>
+            </div>
+        </form>
+    </details>
+
     {{-- Monitor de Comprobantes Electrónicos --}}
     <div id="monitor-comprobantes" class="bg-white rounded-xl border border-gray-200 shadow-sm p-5 space-y-4">
         @if(session('success'))
@@ -328,6 +377,10 @@
                     <option value="32" {{ request('tipo_ecf') === '32' ? 'selected' : '' }}>E32</option>
                     <option value="33" {{ request('tipo_ecf') === '33' ? 'selected' : '' }}>E33</option>
                     <option value="34" {{ request('tipo_ecf') === '34' ? 'selected' : '' }}>E34</option>
+                    <option value="41" {{ request('tipo_ecf') === '41' ? 'selected' : '' }}>E41</option>
+                    <option value="43" {{ request('tipo_ecf') === '43' ? 'selected' : '' }}>E43</option>
+                    <option value="44" {{ request('tipo_ecf') === '44' ? 'selected' : '' }}>E44</option>
+                    <option value="45" {{ request('tipo_ecf') === '45' ? 'selected' : '' }}>E45</option>
                 </select>
                 <select name="estado" class="border border-gray-300 rounded-lg px-2 py-1.5">
                     <option value="">Todos estados</option>
@@ -517,6 +570,21 @@ function dgiiActualizarResumenMonto(inputEl) {
         hint.style.color = '#1d4ed8';
         btn.textContent = 'Emitir E33 ante DGII';
     }
+}
+
+function dgiiToggleEspecialCampos(selectEl) {
+    const form = selectEl.closest('form');
+    if (!form) return;
+    const t = selectEl.value;
+    const rncWrap = form.querySelector('.dgii-esp-rnc');
+    const razonWrap = form.querySelector('.dgii-esp-razon');
+    const itbisWrap = form.querySelector('.dgii-esp-itbis');
+    const sinComprador = (t === '43');
+    const exento = (t === '43' || t === '44');
+
+    if (rncWrap) rncWrap.style.visibility = sinComprador ? 'hidden' : 'visible';
+    if (razonWrap) razonWrap.style.visibility = sinComprador ? 'hidden' : 'visible';
+    if (itbisWrap) itbisWrap.style.visibility = exento ? 'hidden' : 'visible';
 }
 </script>
 @endsection
