@@ -107,7 +107,7 @@ class AdminDgiiController extends Controller
     {
         $validated = $request->validate([
             'ambiente'           => 'required|in:testecf,certecf,ecf',
-            'tipo_ecf'           => 'required|in:31,32,33,34',
+            'tipo_ecf'           => 'required|in:31,32,33,34,41,43,44,45',
             'desde'              => 'required|integer|min:1|max:9999999999',
             'hasta'              => 'required|integer|gte:desde|max:9999999999',
             'secuencia_actual'   => 'nullable|integer|min:0|lte:hasta',
@@ -252,6 +252,39 @@ class AdminDgiiController extends Controller
         } catch (\Throwable $e) {
             return redirect()->route('admin.dgii.index', ['#monitor-comprobantes'])
                 ->with('error', "Error reintentando {$comprobante->encf}: " . $e->getMessage());
+        }
+    }
+
+    public function emitirEspecial(Request $request, DgiiEmissionService $emissionService)
+    {
+        $validated = $request->validate([
+            'tipo_ecf'              => 'required|in:41,43,44,45',
+            'ambiente'              => 'nullable|in:testecf,certecf,ecf',
+            'rnc_receptor'          => 'nullable|string|max:15',
+            'razon_social_receptor' => 'nullable|string|max:150',
+            'concepto'              => 'required|string|max:80',
+            'monto_neto'            => 'required|numeric|min:0.01',
+            'aplica_itbis'          => 'nullable|boolean',
+        ]);
+
+        try {
+            $comp = $emissionService->emitirManualTipoEspecial([
+                'tipo_ecf'              => $validated['tipo_ecf'],
+                'ambiente'              => $validated['ambiente'] ?: (string) config('dgii.env', 'testecf'),
+                'rnc_receptor'          => $validated['rnc_receptor'] ?? null,
+                'razon_social_receptor' => $validated['razon_social_receptor'] ?? null,
+                'concepto'              => $validated['concepto'],
+                'monto_neto'            => $validated['monto_neto'],
+                'aplica_itbis'          => $request->boolean('aplica_itbis'),
+            ]);
+
+            return redirect()->route('admin.dgii.index', ['#monitor-comprobantes'])->with(
+                $comp->contingencia || $comp->estado_dgii === DgiiComprobanteEcf::ESTADO_RECHAZADO ? 'error' : 'success',
+                "Comprobante {$comp->encf} emitido por RD$ " . number_format((float) $comp->monto_total, 2) . ' — estado: ' . strtoupper(str_replace('_', ' ', $comp->estado_dgii))
+            );
+        } catch (\Throwable $e) {
+            return redirect()->route('admin.dgii.index', ['#monitor-comprobantes'])
+                ->with('error', 'No se pudo emitir comprobante especial: ' . $e->getMessage());
         }
     }
 

@@ -15,7 +15,7 @@ return [
     |--------------------------------------------------------------------------
     */
     'rnc_emisor'          => env('DGII_RNC_EMISOR', '132968808'),
-    'razon_social'        => env('DGII_RAZON_SOCIAL', 'CAMBIALO RD'),
+    'razon_social'        => env('DGII_RAZON_SOCIAL', 'CAMBIALORD COM SRL'),
     'nombre_comercial'    => env('DGII_NOMBRE_COMERCIAL', 'CAMBIALO RD'),
     'sucursal'            => env('DGII_SUCURSAL', ''),
     'direccion'           => env('DGII_DIRECCION', 'Napoleón Bonaparte, Manzana T, Edificio 21, Res. Pablo Mella Morales II'),

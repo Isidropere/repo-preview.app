@@ -26,13 +26,17 @@ use RuntimeException;
  */
 class DgiiXmlBuilderService
 {
-    public const TIPOS_SOPORTADOS = ['31', '32', '33', '34'];
+    public const TIPOS_SOPORTADOS = ['31', '32', '33', '34', '41', '43', '44', '45'];
 
     private const XSD_MAP = [
         '31'      => 'e-CF 31 v.1.0.xsd',
         '32'      => 'e-CF 32 v.1.0.xsd',
         '33'      => 'e-CF 33 v.1.0.xsd',
         '34'      => 'e-CF 34 v.1.0.xsd',
+        '41'      => 'e-CF 41 v.1.0.xsd',
+        '43'      => 'e-CF 43 v.1.0.xsd',
+        '44'      => 'e-CF 44 v.1.0.xsd',
+        '45'      => 'e-CF 45 v.1.0.xsd',
         'rfce'    => 'RFCE 32 v.1.0.xsd',
         'anecf'   => 'ANECF v.1.0.xsd',
         'acecf'   => 'ACECF v.1.0.xsd',
@@ -758,7 +762,7 @@ class DgiiXmlBuilderService
         $fechaHoraFirma = $this->formatearFechaHora($datos['fecha_hora_firma'] ?? now());
 
         $fechaVenc = null;
-        if (in_array($tipoEcf, ['31', '33'], true)) {
+        if (in_array($tipoEcf, ['31', '33', '41', '43', '44', '45'], true)) {
             if (!empty($datos['fecha_vencimiento_secuencia'])) {
                 $fechaVenc = $this->formatearFecha($datos['fecha_vencimiento_secuencia']);
             } elseif ($env === 'testecf') {
@@ -798,12 +802,16 @@ class DgiiXmlBuilderService
         $rncComprador = $this->normalizarRnc($compradorIn['rnc'] ?? null);
         $razonComprador = $this->limpiarTexto((string) ($compradorIn['razon_social'] ?? ''), 150);
 
-        if ($tipoEcf === '31') {
+        if (in_array($tipoEcf, ['31', '41', '45'], true)) {
             if ($rncComprador === null) {
-                throw new InvalidArgumentException('El comprobante E31 (Crédito Fiscal) requiere RNCComprador de 9 u 11 dígitos.');
+                throw new InvalidArgumentException("El comprobante E{$tipoEcf} requiere RNCComprador de 9 u 11 dígitos.");
             }
             if ($razonComprador === '') {
-                throw new InvalidArgumentException('El comprobante E31 (Crédito Fiscal) requiere RazonSocialComprador.');
+                throw new InvalidArgumentException("El comprobante E{$tipoEcf} requiere RazonSocialComprador.");
+            }
+        } elseif ($tipoEcf === '44') {
+            if ($razonComprador === '') {
+                throw new InvalidArgumentException('El comprobante E44 (Regímenes Especiales) requiere RazonSocialComprador.');
             }
         } elseif ($tipoEcf === '32' && $razonComprador === '' && $rncComprador === null) {
             $razonComprador = 'Consumidor Final';
@@ -833,7 +841,10 @@ class DgiiXmlBuilderService
         ];
 
         foreach (array_values($rawItems) as $idx => $itemIn) {
-            $indicador = (int) ($itemIn['indicador_facturacion'] ?? 1);
+            // E43 (Gastos Menores) y E44 (Regímenes Especiales) son exentos por normativa DGII (IndicadorFacturacion = 4)
+            $indicador = in_array($tipoEcf, ['43', '44'], true)
+                ? 4
+                : (int) ($itemIn['indicador_facturacion'] ?? 1);
             if (!in_array($indicador, [0, 1, 2, 3, 4], true)) {
                 throw new InvalidArgumentException("IndicadorFacturacion inválido ({$indicador}) en línea #" . ($idx + 1));
             }
@@ -979,10 +990,10 @@ class DgiiXmlBuilderService
         $this->agregarCompradorEcf($doc, $enc, $p);
 
         // 4. Totales
-        $this->agregarTotalesEcf($doc, $enc, $p['totales']);
+        $this->agregarTotalesEcf($doc, $enc, $p['totales'], true, $p['tipo_ecf']);
 
         // 5. DetallesItems
-        $this->agregarDetallesItems($doc, $root, $p['items']);
+        $this->agregarDetallesItems($doc, $root, $p['items'], $p['tipo_ecf']);
 
         // 6. InformacionReferencia (obligatoria en 33 y 34)
         if (in_array($p['tipo_ecf'], ['33', '34'], true) && $p['referencia'] !== null) {
@@ -1013,24 +1024,27 @@ class DgiiXmlBuilderService
         $this->appendText($doc, $idDoc, 'TipoeCF', $p['tipo_ecf']);
         $this->appendText($doc, $idDoc, 'eNCF', $p['encf']);
 
-        if (in_array($p['tipo_ecf'], ['31', '33'], true) && !empty($p['fecha_vencimiento_secuencia'])) {
+        if (in_array($p['tipo_ecf'], ['31', '33', '41', '43', '44', '45'], true) && !empty($p['fecha_vencimiento_secuencia'])) {
             $this->appendText($doc, $idDoc, 'FechaVencimientoSecuencia', $p['fecha_vencimiento_secuencia']);
         }
         if ($p['tipo_ecf'] === '34') {
             $this->appendText($doc, $idDoc, 'IndicadorNotaCredito', (string) $p['indicador_nota_credito']);
         }
-
-        $this->appendText($doc, $idDoc, 'IndicadorMontoGravado', (string) $p['indicador_monto_gravado']);
-        $this->appendText($doc, $idDoc, 'TipoIngresos', $p['tipo_ingresos']);
+        if (!in_array($p['tipo_ecf'], ['43', '44'], true)) {
+            $this->appendText($doc, $idDoc, 'IndicadorMontoGravado', (string) $p['indicador_monto_gravado']);
+        }
+        if (!in_array($p['tipo_ecf'], ['41', '43'], true)) {
+            $this->appendText($doc, $idDoc, 'TipoIngresos', $p['tipo_ingresos']);
+        }
         $this->appendText($doc, $idDoc, 'TipoPago', (string) $p['tipo_pago']);
 
-        if ($p['tipo_pago'] === 2 && !empty($p['fecha_limite_pago'])) {
+        if ($p['tipo_ecf'] !== '43' && $p['tipo_pago'] === 2 && !empty($p['fecha_limite_pago'])) {
             $this->appendText($doc, $idDoc, 'FechaLimitePago', $p['fecha_limite_pago']);
         }
-        if ($p['tipo_ecf'] !== '34' && !empty($p['termino_pago'])) {
+        if (!in_array($p['tipo_ecf'], ['34', '43'], true) && !empty($p['termino_pago'])) {
             $this->appendText($doc, $idDoc, 'TerminoPago', $p['termino_pago']);
         }
-        if ($p['tipo_ecf'] !== '34' && !empty($p['formas_pago'])) {
+        if (!in_array($p['tipo_ecf'], ['34', '43'], true) && !empty($p['formas_pago'])) {
             $this->agregarTablaFormasPago($doc, $idDoc, $p['formas_pago']);
         }
     }
@@ -1090,6 +1104,9 @@ class DgiiXmlBuilderService
 
     private function agregarCompradorEcf(DOMDocument $doc, DOMElement $enc, array $p): void
     {
+        if ($p['tipo_ecf'] === '43') {
+            return;
+        }
         $c = $p['comprador'];
         $tieneDatos = !empty($c['rnc']) || !empty($c['identificador_extranjero']) || !empty($c['razon_social']);
         if ($p['tipo_ecf'] === '34' && !$tieneDatos) {
@@ -1118,7 +1135,7 @@ class DgiiXmlBuilderService
         }
     }
 
-    private function agregarTotalesEcf(DOMDocument $doc, DOMElement $enc, array $t, bool $incluirTasasItbis = true): void
+    private function agregarTotalesEcf(DOMDocument $doc, DOMElement $enc, array $t, bool $incluirTasasItbis = true, string $tipoEcf = '31'): void
     {
         $totEl = $doc->createElement('Totales');
         $enc->appendChild($totEl);
@@ -1170,9 +1187,13 @@ class DgiiXmlBuilderService
             $this->appendText($doc, $totEl, 'MontoNoFacturable', $this->formatearDecimal($t['monto_no_facturable']));
             $this->appendText($doc, $totEl, 'MontoPeriodo', $this->formatearDecimal($t['monto_total'] + $t['monto_no_facturable']));
         }
+
+        if ($tipoEcf === '41' && $t['has_gravado'] && $t['total_itbis'] > 0) {
+            $this->appendText($doc, $totEl, 'TotalITBISRetenido', $this->formatearDecimal($t['total_itbis']));
+        }
     }
 
-    private function agregarDetallesItems(DOMDocument $doc, DOMElement $root, array $items): void
+    private function agregarDetallesItems(DOMDocument $doc, DOMElement $root, array $items, string $tipoEcf = '31'): void
     {
         $detalles = $doc->createElement('DetallesItems');
         $root->appendChild($detalles);
@@ -1183,6 +1204,21 @@ class DgiiXmlBuilderService
 
             $this->appendText($doc, $itemEl, 'NumeroLinea', (string) $it['numero_linea']);
             $this->appendText($doc, $itemEl, 'IndicadorFacturacion', (string) $it['indicador_facturacion']);
+
+            // E41 (Compras a proveedor informal) requiere bloque <Retencion> obligatorio por línea
+            if ($tipoEcf === '41') {
+                $retEl = $doc->createElement('Retencion');
+                $itemEl->appendChild($retEl);
+                $this->appendText($doc, $retEl, 'IndicadorAgenteRetencionoPercepcion', '1');
+                if ($it['indicador_facturacion'] === 1) {
+                    $itbisRet = round($it['monto_item'] * 0.18, 2);
+                    $this->appendText($doc, $retEl, 'MontoITBISRetenido', $this->formatearDecimal($itbisRet, 2));
+                }
+                if (!empty($it['monto_isr_retenido'])) {
+                    $this->appendText($doc, $retEl, 'MontoISRRetenido', $this->formatearDecimal((float) $it['monto_isr_retenido'], 2));
+                }
+            }
+
             $this->appendText($doc, $itemEl, 'NombreItem', $it['nombre']);
             $this->appendText($doc, $itemEl, 'IndicadorBienoServicio', (string) $it['indicador_bien_servicio']);
 
@@ -1196,7 +1232,7 @@ class DgiiXmlBuilderService
             $decPrecio = fmod($it['precio_unitario'] * 100, 1.0) !== 0.0 ? 4 : 2;
             $this->appendText($doc, $itemEl, 'PrecioUnitarioItem', $this->formatearDecimal($it['precio_unitario'], $decPrecio));
 
-            if ($it['descuento_monto'] > 0) {
+            if ($tipoEcf !== '43' && $it['descuento_monto'] > 0) {
                 $descFmt = $this->formatearDecimal($it['descuento_monto'], 2);
                 $this->appendText($doc, $itemEl, 'DescuentoMonto', $descFmt);
 
@@ -1208,7 +1244,7 @@ class DgiiXmlBuilderService
                 $this->appendText($doc, $subDesc, 'MontoSubDescuento', $descFmt);
             }
 
-            if ($it['recargo_monto'] > 0) {
+            if ($tipoEcf !== '43' && $it['recargo_monto'] > 0) {
                 $recFmt = $this->formatearDecimal($it['recargo_monto'], 2);
                 $this->appendText($doc, $itemEl, 'RecargoMonto', $recFmt);
 

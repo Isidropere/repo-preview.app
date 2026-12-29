@@ -958,6 +958,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::get('/secuencias/{id}/toggle', fn () => redirect()->route('admin.dgii.index'));
         Route::post('/secuencias/{id}/anular-rango', 'anularRango')->name('secuencias.anular');
         Route::post('/comprobantes/emitir', 'emitir')->name('comprobantes.emitir');
+        Route::post('/comprobantes/emitir-especial', 'emitirEspecial')->name('comprobantes.emitir_especial');
         Route::post('/comprobantes/{id}/sincronizar', 'sincronizar')->name('comprobantes.sincronizar');
         Route::post('/comprobantes/{id}/reintentar', 'reintentar')->name('comprobantes.reintentar');
         Route::post('/comprobantes/{id}/nota-credito', 'emitirNotaCredito')->name('comprobantes.nota_credito');
